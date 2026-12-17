@@ -1,0 +1,1138 @@
+<!DOCTYPE html>
+<!--
+  顔交換（Face Swap）アプリ（スマホ用・単一ファイル）
+  使い方: このファイルを静的ホスティング（GitHub Pages等）に置いてスマホで開く。
+  ホーム画面に追加するとアプリのように使えます（Android: Chromeメニュー→「ホーム画面に追加」）。
+  APIキーはこの端末のブラウザ内（localStorage）にだけ保存され、RunPod以外へ送信されません。
+  顔画像・対象ファイルは生成時のみRunPodへ送信されます。同意を得た顔だけを使ってください。
+-->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#12121a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>顔交換 Face Swap</title>
+<style>
+:root{--bg:#12121a;--card:#1c1c28;--card2:#232333;--text:#f0f0f5;--muted:#9a9ab0;--accent:#e8436b;--accent2:#7c5cff;--ok:#3ecf8e;--warn:#ffb020;--err:#ff5c5c;--border:#33334a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;font-size:15px;line-height:1.5;padding-bottom:env(safe-area-inset-bottom)}
+header{position:sticky;top:0;z-index:10;background:rgba(18,18,26,.95);backdrop-filter:blur(8px);border-bottom:1px solid var(--border);padding:10px 14px;display:flex;align-items:center;gap:10px}
+header h1{font-size:17px;margin:0;flex:1}
+#balanceBox{text-align:right;font-size:13px}
+#balanceVal{font-size:17px;font-weight:700;color:var(--ok)}
+main{max-width:640px;margin:0 auto;padding:12px}
+section{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px;margin-bottom:12px}
+section h2{font-size:14px;margin:0 0 10px;color:var(--muted);letter-spacing:.05em}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+input[type=text],input[type=password],input[type=number]{width:100%;background:var(--card2);border:1px solid var(--border);border-radius:10px;color:var(--text);padding:11px;font-size:16px;font-family:inherit}
+button,.btnLink{background:var(--card2);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:11px 16px;font-size:15px;cursor:pointer;font-family:inherit;text-align:center;text-decoration:none;display:inline-block}
+button:active,.btnLink:active{opacity:.75}
+button:disabled{opacity:.4;cursor:not-allowed}
+.btn-primary{background:linear-gradient(135deg,var(--accent),var(--accent2));border:none;font-weight:700;font-size:17px;width:100%;padding:15px;color:#fff}
+.btn-danger{background:#4a1f28;border-color:#7a2b3a;color:#ff9db0}
+.btn-small{padding:7px 12px;font-size:13px}
+.row{display:flex;gap:8px;align-items:center}
+.row>*{flex:1}
+.note{font-size:12px;color:var(--muted)}
+details summary{cursor:pointer;font-size:14px;color:var(--muted);padding:4px 0}
+.consent{border:1.5px solid var(--warn);background:#2e2410;border-radius:14px;padding:14px;margin-bottom:12px;font-size:14px}
+.consent strong{color:var(--warn)}
+.uploadBtn{display:block;text-align:center;background:var(--card2);border:1.5px dashed var(--border);border-radius:12px;padding:26px 10px;color:var(--muted);cursor:pointer;font-size:15px;margin:0}
+input[type=file]{display:none}
+.previewWrap{display:none;text-align:center;margin-top:10px}
+.previewWrap img,.previewWrap video{max-width:100%;max-height:360px;border-radius:10px;background:#000}
+.switch{display:flex;align-items:center;gap:10px;padding:8px 0;cursor:pointer;margin:0;color:var(--text)}
+.switch input{width:20px;height:20px;accent-color:var(--accent);flex:0 0 auto}
+.switch span{flex:1;font-size:14px}
+.switch .sub{display:block;font-size:12px;color:var(--muted)}
+.warnBox{display:none;background:#3a2a10;border:1.5px solid var(--warn);color:#ffd98a;border-radius:10px;padding:12px;font-size:13px;margin-top:10px;white-space:pre-wrap;word-break:break-word}
+#errorBox{display:none;background:#3a1a20;border:1px solid #7a2b3a;color:#ffb3c0;border-radius:10px;padding:12px;white-space:pre-wrap;word-break:break-all;font-size:13px;margin-top:10px;max-height:240px;overflow:auto}
+#statusBox{display:none;margin-top:12px}
+#statusText{font-weight:700}
+.progress{height:8px;background:var(--card2);border-radius:99px;overflow:hidden;margin:8px 0}
+.progress>div{height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));width:0%;transition:width .5s}
+.stats{display:flex;gap:8px;text-align:center;margin-bottom:10px}
+.stats>div{flex:1;background:var(--card2);border-radius:10px;padding:8px 4px}
+.stats .v{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums}
+.stats .k{font-size:11px;color:var(--muted)}
+#resultBox{display:none}
+#resultVideo,#resultImage{width:100%;border-radius:12px;background:#000;display:none}
+.videoItem{border:1px solid var(--border);border-radius:10px;padding:8px;margin-bottom:8px;background:var(--card2)}
+.videoItem .head{display:flex;gap:10px;align-items:center;cursor:pointer}
+.videoItem img.thumb,.videoItem .noThumb{width:56px;height:56px;object-fit:cover;border-radius:8px;background:#000;flex:0 0 auto}
+.videoItem .noThumb{display:flex;align-items:center;justify-content:center;font-size:22px}
+.videoItem .info{flex:1;min-width:0}
+.videoItem .t{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.videoItem .s{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.videoItem .player{display:none;margin-top:8px}
+.videoItem .player.open{display:block}
+.videoItem .player video,.videoItem .player img{width:100%;border-radius:10px;background:#000}
+.videoItem .actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.videoItem .actions button{flex:1;min-width:70px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🪞 顔交換</h1>
+  <div id="balanceBox">
+    <div class="note">RunPod残高</div>
+    <div><span id="balanceVal">—</span> <button class="btn-small" id="balanceRefresh" style="padding:3px 9px" aria-label="残高を更新">↻</button></div>
+  </div>
+</header>
+<main>
+
+<div class="consent" role="note">
+  <strong>⚠ 同意のある顔だけを使ってください。</strong><br>
+  本人の同意を得ていない人の顔を合成したり、合成した画像・動画を配布・公開したりしないでください。なりすましや誤解を招く用途にも使わないでください。
+</div>
+
+<section>
+  <details id="settingsDetails">
+    <summary>⚙️ 設定（APIキーなど）</summary>
+    <label for="apiKey">RunPod APIキー</label>
+    <input type="password" id="apiKey" placeholder="rpa_..." autocomplete="off">
+    <p class="note">キーはこのスマホのブラウザ内（localStorage）にだけ保存されます。ホスティング先のサーバーには送られません。Wan動画生成アプリとは保存場所が別なので、こちらにも入力が必要です。</p>
+    <label for="endpointId">エンドポイントID</label>
+    <input type="text" id="endpointId" placeholder="media-workerのエンドポイントID" autocomplete="off">
+    <p class="note">フェイススワップはmedia-worker（声・効果音・顔交換用ワーカー）のエンドポイントIDを入力してください。Wan動画生成用エンドポイントとは別です。</p>
+    <label for="autoCancelMin">自動キャンセルまでの時間（分・送信から）</label>
+    <input type="number" id="autoCancelMin" value="10" min="1" max="120">
+    <p class="note">上限に達するとジョブをキャンセルして課金を止めます。初回はワーカー起動（コールドスタート）で長引くことがあるため、既定は10分です。長くするほど、止め忘れたときの課金上限も上がります。</p>
+    <label for="jpyRate">為替レート（1ドル＝何円）</label>
+    <div class="row">
+      <input type="number" id="jpyRate" value="155" min="1" step="0.1">
+      <button class="btn-small" id="fxRefresh" style="flex:0 0 auto">↻ 自動取得</button>
+    </div>
+    <p class="note" id="fxInfo">為替レート取得中…</p>
+    <p class="note">残高・推定コストは日本円を主表示し、ドルを小さく併記します。レートは起動時に自動取得し、手動で書き換えるとその値を使います。「自動取得」で自動に戻ります。</p>
+  </details>
+</section>
+
+<section>
+  <h2>1. 元の顔（ソース画像）</h2>
+  <label class="uploadBtn" for="sourceInput" id="sourceUploadLabel">📷 顔写真を選ぶ（カメラ / ギャラリー）</label>
+  <input type="file" id="sourceInput" accept="image/*">
+  <div class="previewWrap" id="sourcePreviewWrap">
+    <img id="sourcePreview" alt="元の顔のプレビュー">
+    <p class="note" id="sourceInfo"></p>
+    <button class="btn-small btn-danger" id="clearSourceBtn">顔写真を消す</button>
+  </div>
+  <p class="note"><strong>正面を向いた、はっきり写った顔</strong>が一番きれいに交換できます。横顔・サングラス・顔が小さい／ぼやけた写真は失敗しやすくなります。選んだ画像は長辺1024pxに縮小してこの端末内（IndexedDB）にだけ保存され、再読み込み後も復元されます。「顔写真を消す」で端末内保存からも削除されます。</p>
+</section>
+
+<section>
+  <h2>2. 対象（動画 または 画像）</h2>
+  <label class="uploadBtn" for="targetInput" id="targetUploadLabel">🎬 対象の動画 / 画像を選ぶ</label>
+  <input type="file" id="targetInput" accept="video/*,image/*">
+  <div class="previewWrap" id="targetPreviewWrap">
+    <video id="targetVideo" controls playsinline loop muted style="display:none"></video>
+    <img id="targetImage" alt="対象画像のプレビュー" style="display:none">
+    <p class="note" id="targetInfo"></p>
+    <button class="btn-small" id="clearTargetBtn">対象を消す</button>
+  </div>
+  <div class="warnBox" id="targetWarning" role="alert"></div>
+  <p class="note">上限: <strong>7MB以下・動画は60秒以下</strong>。RunPodへの送信上限（約10MB）に対して、base64化で約1.33倍に膨らむためです。対象ファイルは端末内に保存されません（再読み込みで消えます）。</p>
+</section>
+
+<section>
+  <h2>3. オプション</h2>
+  <label class="switch"><input type="checkbox" id="enhanceToggle" checked>
+    <span>画質補正（enhance）<span class="sub">交換後の顔を高解像度化・補正します。少し時間がかかります</span></span></label>
+  <label class="switch"><input type="checkbox" id="manyFacesToggle">
+    <span>全員の顔を交換（many_faces）<span class="sub">オフ: 一番大きく写った顔だけ ／ オン: 検出できた全員の顔</span></span></label>
+</section>
+
+<section>
+  <h2>4. 実行</h2>
+  <button class="btn-primary" id="submitBtn" disabled>顔を交換する</button>
+  <p class="note" id="submitHint">顔写真と対象ファイルを選んでください。</p>
+  <div id="statusBox">
+    <div id="statusText">送信中…</div>
+    <div class="progress"><div id="progressBar"></div></div>
+    <div class="stats">
+      <div><div class="v" id="elapsedVal">0:00</div><div class="k">経過</div></div>
+      <div><div class="v" id="remainVal">—</div><div class="k">自動停止まで</div></div>
+      <div><div class="v" id="costVal">¥0</div><div class="k">推定コスト（実行分）</div></div>
+    </div>
+    <button class="btn-danger" id="cancelBtn" style="width:100%">キャンセルする</button>
+    <p class="note">アプリを閉じたり再読み込みしても、ジョブはRunPod側で続きます。戻ってくると自動で状態確認を再開し、完了していれば結果を受け取ります。ただし自動キャンセルはこの画面が開いている間だけ働きます。</p>
+  </div>
+  <div id="errorBox" role="alert"></div>
+</section>
+
+<section id="resultBox">
+  <h2>結果</h2>
+  <video id="resultVideo" controls playsinline loop></video>
+  <img id="resultImage" alt="顔交換の結果">
+  <p class="note" id="resultInfo"></p>
+  <a class="btnLink" id="downloadLink" href="#" download style="width:100%">⬇ ダウンロード</a>
+  <p class="note">結果は下の履歴にも保存されます（この端末内のみ）。大事なものはダウンロードして保管してください。</p>
+</section>
+
+<section>
+  <h2>履歴（この端末内のみ）</h2>
+  <p class="note" id="historyStorageInfo">保存済み: —</p>
+  <p class="note" id="historyStatus"></p>
+  <div id="historyList"></div>
+  <button class="btn-small btn-danger" id="historyClear">履歴を全部消す</button>
+  <p class="note">結果本体はIndexedDBに保存され、サーバーやクラウドには送られません。ブラウザのサイトデータを消すと履歴も消えます。</p>
+</section>
+
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const LS = {
+  get(k, d){ try{ const v = localStorage.getItem("faceswap_" + k); return v === null ? d : JSON.parse(v); }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem("faceswap_" + k, JSON.stringify(v)); }catch(e){} },
+  remove(k){ try{ localStorage.removeItem("faceswap_" + k); }catch(e){} }
+};
+const COST_PER_SEC = 0.00037; // USD/sec (RTX 4090 serverless の目安)
+const MAX_TARGET_BYTES = 7 * 1024 * 1024;
+const MAX_DURATION_SEC = 60;
+const MAX_PAYLOAD_BYTES = 9.8 * 1024 * 1024; // base64込み送信サイズの安全上限
+
+// ---------- 為替・金額表示 ----------
+// 起動時に無料FX APIから自動取得。失敗時はキャッシュ→手動値(初期155)。
+// 手動で入力欄を書き換えると手動上書きモードになり、自動取得ボタンで戻る。
+let fxRate = 155, fxManual = false, lastBalance = null;
+function jpyRate(){ return (isFinite(fxRate) && fxRate > 0) ? fxRate : 155; }
+function fxTimeStr(ts){ return new Date(ts).toLocaleString("ja-JP", {month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}); }
+function applyFx(rate, source, ts){
+  fxRate = rate;
+  $("jpyRate").value = rate.toFixed(2);
+  const label = source === "auto" ? "自動取得" : source === "cache" ? "キャッシュ（取得失敗）" : "手動設定";
+  $("fxInfo").textContent = "1ドル = " + rate.toFixed(2) + "円（" + label + (ts ? "・" + fxTimeStr(ts) : "") + "）";
+  if (lastBalance !== null) renderBalance(lastBalance);
+}
+async function fetchFx(){
+  try{
+    const res = await fetch("https://open.er-api.com/v6/latest/USD");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    const rate = Number(data && data.rates && data.rates.JPY);
+    if (!isFinite(rate) || rate <= 0) throw new Error("JPYレートなし");
+    const ts = data.time_last_update_unix ? data.time_last_update_unix * 1000 : Date.now();
+    LS.set("fxCache", {rate: rate, ts: ts});
+    fxManual = false; LS.set("fxManual", false);
+    applyFx(rate, "auto", ts);
+    saveSettings();
+  }catch(e){
+    const cache = LS.get("fxCache", null);
+    if (cache && isFinite(cache.rate) && cache.rate > 0) applyFx(cache.rate, "cache", cache.ts);
+    else { const r = parseFloat($("jpyRate").value); applyFx(isFinite(r) && r > 0 ? r : 155, "manual", null); }
+  }
+}
+function initFx(){
+  fxManual = !!LS.get("fxManual", false);
+  const cache = LS.get("fxCache", null);
+  if (fxManual){
+    const r = parseFloat($("jpyRate").value);
+    applyFx(isFinite(r) && r > 0 ? r : 155, "manual", null);
+  }else if (cache && isFinite(cache.rate) && cache.rate > 0){
+    applyFx(cache.rate, "cache", cache.ts); // まずキャッシュで表示し、裏で更新
+    fetchFx();
+  }else fetchFx();
+}
+function fmtJPY(usd){
+  const yen = usd * jpyRate();
+  const v = Math.abs(yen) < 100 ? yen.toFixed(1) : Math.round(yen).toLocaleString("ja-JP");
+  return "¥" + v;
+}
+function fmtUSD(usd){ return "$" + usd.toFixed(usd < 1 ? 4 : 2); }
+function fmtMoney(usd){ return fmtJPY(usd) + "（" + fmtUSD(usd) + "）"; }
+function fmtBytes(n){
+  if (!isFinite(n) || n === null || n === undefined) return "—";
+  if (n < 1024) return n + " B";
+  if (n < 1024**2) return (n/1024).toFixed(1) + " KB";
+  if (n < 1024**3) return (n/1024**2).toFixed(1) + " MB";
+  return (n/1024**3).toFixed(2) + " GB";
+}
+function fmtTime(sec){
+  sec = Math.max(0, Math.floor(sec));
+  return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
+}
+
+// ---------- 設定の保存・復元 ----------
+const SETTING_IDS = ["apiKey","endpointId","autoCancelMin","jpyRate","enhanceToggle","manyFacesToggle"];
+function saveSettings(){
+  const s = {};
+  SETTING_IDS.forEach(id => { const el = $(id); s[id] = el.type === "checkbox" ? el.checked : el.value; });
+  LS.set("settings", s);
+}
+function loadSettings(){
+  const s = LS.get("settings", {});
+  SETTING_IDS.forEach(id => {
+    if (s[id] === undefined) return;
+    const el = $(id);
+    if (el.type === "checkbox") el.checked = !!s[id]; else el.value = s[id];
+  });
+  
+  if (!$("apiKey").value) $("settingsDetails").open = true;
+}
+SETTING_IDS.forEach(id => $(id).addEventListener("change", saveSettings));
+$("apiKey").addEventListener("input", () => { saveSettings(); updateSubmitState(); });
+$("endpointId").addEventListener("input", updateSubmitState);
+$("jpyRate").addEventListener("change", () => { // 手動上書き
+  const r = parseFloat($("jpyRate").value);
+  if (isFinite(r) && r > 0){ fxManual = true; LS.set("fxManual", true); applyFx(r, "manual", null); }
+});
+$("fxRefresh").addEventListener("click", () => { $("fxInfo").textContent = "為替レート取得中…"; fetchFx(); });
+function autoCancelMinutes(){
+  const n = Number($("autoCancelMin").value);
+  return Math.min(120, Math.max(1, isFinite(n) && n > 0 ? n : 10));
+}
+
+// ---------- RunPod API ----------
+function rpHeaders(){ return { "Content-Type":"application/json", "Authorization":"Bearer " + $("apiKey").value.trim() }; }
+function jobUrl(path, endpoint){
+  return "https://api.runpod.ai/v2/" + encodeURIComponent((endpoint || $("endpointId").value.trim())) + path;
+}
+async function fetchJson(url, options){
+  const res = await fetch(url, options);
+  const text = await res.text();
+  let data = null;
+  try{ data = text ? JSON.parse(text) : null; }catch(e){ /* JSONでない応答 */ }
+  return { ok: res.ok, status: res.status, data: data, text: text };
+}
+function renderBalance(bal){
+  $("balanceVal").innerHTML = fmtJPY(bal) + ' <span class="note">' + fmtUSD(bal) + "</span>";
+}
+async function fetchBalance(){
+  if (!$("apiKey").value.trim()){ $("balanceVal").textContent = "キー未設定"; return null; }
+  try{
+    const r = await fetchJson("https://api.runpod.io/v2/billing/balance", { headers: rpHeaders() });
+    if (!r.ok || !r.data) throw new Error("HTTP " + r.status);
+    const bal = Number(r.data.balanceAmount);
+    if (!isFinite(bal)) throw new Error("残高の形式が不明です");
+    lastBalance = bal;
+    renderBalance(bal);
+    return bal;
+  }catch(e){
+    $("balanceVal").textContent = "取得失敗";
+    return null;
+  }
+}
+$("balanceRefresh").addEventListener("click", fetchBalance);
+
+// ---------- IndexedDB（顔写真・履歴） ----------
+const IDB_NAME = "faceswap-app", IDB_HISTORY = "history", IDB_SOURCE = "source";
+let idbPromise = null;
+function idbOpen(){
+  if (!window.indexedDB) return Promise.reject(new Error("IndexedDBが使えません"));
+  if (idbPromise) return idbPromise;
+  idbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_HISTORY)){
+        const store = db.createObjectStore(IDB_HISTORY, { keyPath: "id", autoIncrement: true });
+        store.createIndex("date", "date", { unique: false });
+      }
+      if (!db.objectStoreNames.contains(IDB_SOURCE)){
+        db.createObjectStore(IDB_SOURCE, { keyPath: "id" });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => { idbPromise = null; reject(req.error || new Error("IndexedDBを開けませんでした")); };
+    req.onblocked = () => { idbPromise = null; reject(new Error("IndexedDBが他のタブにブロックされています")); };
+  });
+  return idbPromise;
+}
+function idbTx(mode, fn, storeName){
+  return idbOpen().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, mode);
+    const store = tx.objectStore(storeName);
+    let result;
+    try{ result = fn(store); }catch(e){ reject(e); return; }
+    tx.oncomplete = () => resolve(result && result._value !== undefined ? result._value : result);
+    tx.onerror = () => reject(tx.error || new Error("IndexedDB操作に失敗しました"));
+    tx.onabort = () => reject(tx.error || new Error("IndexedDB操作が中断されました"));
+    if (result && typeof result === "object" && "onsuccess" in result){
+      result.onsuccess = () => { result._value = result.result; };
+      result.onerror = () => reject(result.error);
+    }
+  }));
+}
+const histAdd = rec => idbTx("readwrite", s => s.add(rec), IDB_HISTORY);
+const histGetAll = () => idbTx("readonly", s => s.getAll(), IDB_HISTORY);
+const histDelete = id => idbTx("readwrite", s => s.delete(id), IDB_HISTORY);
+const histClear = () => idbTx("readwrite", s => s.clear(), IDB_HISTORY);
+
+function dataUrlToBlob(dataUrl){
+  const parts = dataUrl.split(",");
+  const type = (parts[0].match(/data:([^;]+)/) || [])[1] || "image/jpeg";
+  return base64ToBlob(parts[1] || "", type);
+}
+function base64ToBlob(b64, type){
+  const clean = String(b64).replace(/^data:[^,]*,/, "").replace(/\s/g, "");
+  const bin = atob(clean), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: type || "application/octet-stream" });
+}
+function blobToBase64(blob){
+  return blob.arrayBuffer().then(buf => {
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000)
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  });
+}
+function showError(msg){
+  const box = $("errorBox");
+  box.style.display = "block"; box.textContent = msg;
+}
+function hideError(){ $("errorBox").style.display = "none"; }
+function beep(){
+  try{
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [880, 1320].forEach((f, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = f; o.connect(g); g.connect(ctx.destination);
+      g.gain.setValueAtTime(0.15, ctx.currentTime + i * 0.18);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.18 + 0.35);
+      o.start(ctx.currentTime + i * 0.18); o.stop(ctx.currentTime + i * 0.18 + 0.4);
+    });
+  }catch(e){}
+  try{ if (navigator.vibrate) navigator.vibrate([120, 60, 120]); }catch(e){}
+}
+
+// ---------- 元の顔（ソース画像） ----------
+let sourceData = null; // {blob, base64, w, h, thumb}
+let sourceVersion = 0; // 復元処理と手動選択の競合防止
+let sourcePreviewUrl = null;
+
+function loadImageElement(url){
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("画像を読み込めませんでした（HEIC等、ブラウザで開けない形式かもしれません。JPEG/PNGに変換してから選んでください）"));
+    img.src = url;
+  });
+}
+function makeThumb(sourceEl, w, h){
+  try{
+    const tc = document.createElement("canvas");
+    const ts = 96 / Math.max(w, h);
+    tc.width = Math.max(1, Math.round(w * ts)); tc.height = Math.max(1, Math.round(h * ts));
+    tc.getContext("2d").drawImage(sourceEl, 0, 0, tc.width, tc.height);
+    return tc.toDataURL("image/jpeg", 0.7);
+  }catch(e){ return null; }
+}
+async function setSourceFromBlob(blob, w, h, thumb, restored){
+  sourceData = { blob: blob, base64: await blobToBase64(blob), w: w, h: h, thumb: thumb || null };
+  if (sourcePreviewUrl) URL.revokeObjectURL(sourcePreviewUrl);
+  sourcePreviewUrl = URL.createObjectURL(blob);
+  $("sourcePreview").src = sourcePreviewUrl;
+  $("sourcePreviewWrap").style.display = "block";
+  $("sourceUploadLabel").textContent = "📷 顔写真を変更する";
+  $("sourceInfo").textContent = w + "×" + h + " ／ 送信サイズ約 " + fmtBytes(blob.size) +
+    (restored ? "（この端末内から復元済み）" : "（長辺1024に縮小済み・この端末内に保存済み）");
+  updateSubmitState();
+}
+$("sourceInput").addEventListener("change", async e => {
+  const file = e.target.files[0]; if (!file) return;
+  hideError();
+  const version = ++sourceVersion;
+  const url = URL.createObjectURL(file);
+  try{
+    const img = await loadImageElement(url);
+    const scale = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    c.getContext("2d").drawImage(img, 0, 0, w, h);
+    const dataUrl = c.toDataURL("image/jpeg", 0.92);
+    const blob = dataUrlToBlob(dataUrl);
+    const thumb = makeThumb(c, w, h);
+    if (version !== sourceVersion) return;
+    await setSourceFromBlob(blob, w, h, thumb, false);
+    persistSource(blob, dataUrl, w, h, thumb);
+  }catch(err){
+    showError("顔写真の読み込みに失敗しました。\n" + (err && err.message ? err.message : err));
+  }finally{
+    URL.revokeObjectURL(url);
+    e.target.value = "";
+  }
+});
+async function persistSource(blob, dataUrl, w, h, thumb){
+  const rec = { id: "current", w: w, h: h, thumb: thumb, savedAt: Date.now() };
+  try{
+    await idbTx("readwrite", s => s.put(Object.assign({ blob: blob }, rec)), IDB_SOURCE);
+    LS.remove("sourceFallback");
+  }catch(e){
+    // IndexedDB不可時: 縮小済みJPEGをlocalStorageへ（容量超過時は諦める）
+    try{ LS.set("sourceFallback", Object.assign({ dataUrl: dataUrl }, rec)); }catch(e2){}
+  }
+}
+async function deletePersistedSource(){
+  LS.remove("sourceFallback");
+  try{ await idbTx("readwrite", s => s.delete("current"), IDB_SOURCE); }catch(e){}
+}
+async function restoreSource(){
+  const versionAtStart = sourceVersion;
+  let rec = null;
+  try{ rec = await idbTx("readonly", s => s.get("current"), IDB_SOURCE); }catch(e){}
+  if (!rec || !rec.blob){
+    const fb = LS.get("sourceFallback", null);
+    if (fb && fb.dataUrl) rec = Object.assign({}, fb, { blob: dataUrlToBlob(fb.dataUrl) });
+    else return;
+  }
+  if (versionAtStart !== sourceVersion || sourceData) return; // 復元中に選び直されていたら上書きしない
+  await setSourceFromBlob(rec.blob, rec.w, rec.h, rec.thumb, true);
+}
+$("clearSourceBtn").addEventListener("click", () => {
+  sourceVersion++;
+  sourceData = null;
+  if (sourcePreviewUrl){ URL.revokeObjectURL(sourcePreviewUrl); sourcePreviewUrl = null; }
+  $("sourcePreview").removeAttribute("src");
+  $("sourcePreviewWrap").style.display = "none";
+  $("sourceUploadLabel").textContent = "📷 顔写真を選ぶ（カメラ / ギャラリー）";
+  $("sourceInfo").textContent = "";
+  deletePersistedSource();
+  updateSubmitState();
+});
+
+// ---------- 対象（動画 / 画像） ----------
+let targetData = null; // {file, type:"video"|"image", duration:number|null, w, h}
+let targetPreviewUrl = null;
+let targetVersion = 0;
+
+function detectTargetType(file){
+  if (file.type && file.type.startsWith("video/")) return "video";
+  if (file.type && file.type.startsWith("image/")) return "image";
+  const name = (file.name || "").toLowerCase();
+  if (/\.(mp4|mov|webm|mkv|avi|m4v|3gp)$/.test(name)) return "video";
+  if (/\.(jpg|jpeg|png|webp|gif|bmp|heic|heif|avif)$/.test(name)) return "image";
+  return null;
+}
+function targetProblems(){
+  const problems = [];
+  if (!targetData) return problems;
+  if (targetData.file.size > MAX_TARGET_BYTES){
+    problems.push("⛔ 対象ファイルが " + fmtBytes(targetData.file.size) + " で、上限の7MBを超えています。このままでは送信できません。\n" +
+      "・動画: 短く切り取る（トリミング）、解像度を720p以下に下げる、ビットレートを下げて書き出し直す\n" +
+      "・画像: 長辺を2048px程度まで縮小し、JPEGで保存し直す\n" +
+      "（RunPodへの送信上限が約10MBで、base64化すると約1.33倍に膨らむためです）");
+  }
+  if (targetData.type === "video" && targetData.duration !== null && targetData.duration > MAX_DURATION_SEC){
+    problems.push("⛔ 動画が " + Math.round(targetData.duration) + "秒で、上限の60秒を超えています。60秒以内に切り取ってから選んでください（長尺は処理時間・課金・失敗率が上がります）。");
+  }
+  return problems;
+}
+function renderTargetWarning(){
+  const problems = targetProblems();
+  const box = $("targetWarning");
+  if (problems.length){ box.style.display = "block"; box.textContent = problems.join("\n\n"); }
+  else { box.style.display = "none"; box.textContent = ""; }
+  return problems;
+}
+$("targetInput").addEventListener("change", async e => {
+  const file = e.target.files[0]; if (!file) return;
+  hideError();
+  const version = ++targetVersion;
+  const type = detectTargetType(file);
+  if (!type){
+    showError("対象ファイルの形式が分かりませんでした。動画（MP4等）か画像（JPEG/PNG等）を選んでください。");
+    e.target.value = "";
+    return;
+  }
+  clearTargetPreview();
+  targetData = { file: file, type: type, duration: null, w: null, h: null };
+  targetPreviewUrl = URL.createObjectURL(file);
+  $("targetPreviewWrap").style.display = "block";
+  $("targetUploadLabel").textContent = "🎬 対象を変更する";
+  const baseInfo = (type === "video" ? "動画" : "画像") + " ／ " + fmtBytes(file.size) +
+    " ／ 送信時 約 " + fmtBytes(Math.ceil(file.size * 4 / 3)) + "（base64）";
+  $("targetInfo").textContent = baseInfo + " ／ 読み込み中…";
+  renderTargetWarning();
+  updateSubmitState();
+  try{
+    if (type === "video"){
+      const v = $("targetVideo");
+      v.style.display = "block"; $("targetImage").style.display = "none";
+      const meta = await new Promise((resolve, reject) => {
+        const onMeta = () => { cleanup(); resolve({ duration: v.duration, w: v.videoWidth, h: v.videoHeight }); };
+        const onErr = () => { cleanup(); reject(new Error("この動画はブラウザで再生できませんでした（コーデック非対応の可能性）。MP4（H.264）で書き出し直すと確実です。送信自体は試せますが、長さを確認できません。")); };
+        const cleanup = () => { v.removeEventListener("loadedmetadata", onMeta); v.removeEventListener("error", onErr); };
+        v.addEventListener("loadedmetadata", onMeta);
+        v.addEventListener("error", onErr);
+        v.src = targetPreviewUrl;
+      });
+      if (version !== targetVersion) return;
+      targetData.duration = isFinite(meta.duration) ? meta.duration : null;
+      targetData.w = meta.w; targetData.h = meta.h;
+      $("targetInfo").textContent = baseInfo +
+        (meta.w ? " ／ " + meta.w + "×" + meta.h : "") +
+        " ／ 長さ " + (targetData.duration !== null ? targetData.duration.toFixed(1) + "秒" : "不明");
+    }else{
+      const img = await loadImageElement(targetPreviewUrl);
+      if (version !== targetVersion) return;
+      targetData.w = img.naturalWidth; targetData.h = img.naturalHeight;
+      const el = $("targetImage");
+      el.src = targetPreviewUrl; el.style.display = "block";
+      $("targetVideo").style.display = "none";
+      $("targetInfo").textContent = baseInfo + " ／ " + targetData.w + "×" + targetData.h;
+    }
+  }catch(err){
+    if (version !== targetVersion) return;
+    $("targetInfo").textContent = baseInfo;
+    showError(err && err.message ? err.message : String(err));
+  }
+  renderTargetWarning();
+  updateSubmitState();
+  e.target.value = "";
+});
+function clearTargetPreview(){
+  const v = $("targetVideo");
+  try{ v.pause(); }catch(e){}
+  v.removeAttribute("src"); try{ v.load(); }catch(e){}
+  v.style.display = "none";
+  $("targetImage").removeAttribute("src");
+  $("targetImage").style.display = "none";
+  if (targetPreviewUrl){ URL.revokeObjectURL(targetPreviewUrl); targetPreviewUrl = null; }
+}
+$("clearTargetBtn").addEventListener("click", () => {
+  targetVersion++;
+  targetData = null;
+  clearTargetPreview();
+  $("targetPreviewWrap").style.display = "none";
+  $("targetUploadLabel").textContent = "🎬 対象の動画 / 画像を選ぶ";
+  $("targetInfo").textContent = "";
+  renderTargetWarning();
+  updateSubmitState();
+});
+
+// ---------- 送信可否 ----------
+let activeJob = null; // {jobId, endpoint, submitTime, progressStart, autoCancelMinutes, targetType, enhance, manyFaces, balanceBefore}
+let submitting = false;
+function updateSubmitState(){
+  const btn = $("submitBtn"), hint = $("submitHint");
+  let reason = "";
+  if (activeJob || submitting) reason = "実行中です。完了するかキャンセルすると、次を送信できます。";
+  else if (!$("apiKey").value.trim()) reason = "⚙️設定でRunPod APIキーを入力してください。";
+  else if (!$("endpointId").value.trim()) reason = "⚙️設定でエンドポイントIDを入力してください。";
+  else if (!sourceData) reason = "1. 元の顔（顔写真）を選んでください。";
+  else if (!targetData) reason = "2. 対象の動画 / 画像を選んでください。";
+  else if (targetProblems().length) reason = "対象ファイルが上限を超えています。上の警告を確認してください。";
+  btn.disabled = !!reason;
+  hint.textContent = reason || ("送信サイズ約 " +
+    fmtBytes(Math.ceil((sourceData.blob.size + targetData.file.size) * 4 / 3)) +
+    "（base64込み）。課金はワーカー実行中のみで、目安は1分あたり約 " + fmtJPY(60 * COST_PER_SEC) + " です。");
+}
+
+// ---------- ジョブ実行・ポーリング・復帰 ----------
+let pollTimer = null, tickTimer = null, pollInFlight = false, finishing = false, cancelling = false;
+let deadlineCheckDone = true; // 復帰直後はまず状態確認を優先し、完了済み結果を自動キャンセルで潰さない
+let wakeLock = null;
+
+async function acquireWakeLock(){
+  try{
+    if (!("wakeLock" in navigator) || wakeLock || document.visibilityState !== "visible") return;
+    wakeLock = await navigator.wakeLock.request("screen");
+    wakeLock.addEventListener("release", () => { wakeLock = null; });
+  }catch(e){ wakeLock = null; }
+}
+function releaseWakeLock(){
+  try{ if (wakeLock) wakeLock.release(); }catch(e){}
+  wakeLock = null;
+}
+function saveActiveJob(){ if (activeJob) LS.set("activeJob", activeJob); }
+function clearActiveJob(){ LS.remove("activeJob"); }
+
+function setStatus(text){ $("statusText").textContent = text; }
+function startJobUI(){
+  $("statusBox").style.display = "block";
+  updateSubmitState();
+  clearInterval(tickTimer);
+  tickTimer = setInterval(tickJob, 1000);
+  tickJob();
+}
+function endJobUI(){
+  activeJob = null;
+  clearActiveJob();
+  clearTimeout(pollTimer); clearInterval(tickTimer);
+  releaseWakeLock();
+  $("statusBox").style.display = "none";
+  updateSubmitState();
+}
+function tickJob(){
+  if (!activeJob) return;
+  const now = Date.now();
+  const elapsed = (now - activeJob.submitTime) / 1000;
+  const limit = activeJob.autoCancelMinutes * 60;
+  $("elapsedVal").textContent = fmtTime(elapsed);
+  $("remainVal").textContent = fmtTime(limit - elapsed);
+  const execElapsed = activeJob.progressStart ? (now - activeJob.progressStart) / 1000 : 0;
+  $("costVal").textContent = fmtJPY(Math.max(0, execElapsed) * COST_PER_SEC);
+  $("progressBar").style.width = Math.min(95, 5 + elapsed / limit * 90) + "%";
+  if (elapsed >= limit && deadlineCheckDone && !cancelling && !finishing){
+    setStatus("⏰ 自動キャンセル中（" + activeJob.autoCancelMinutes + "分に到達）…");
+    cancelJob(true);
+  }
+}
+
+$("submitBtn").addEventListener("click", async () => {
+  if (activeJob || submitting) return;
+  hideError();
+  const problems = renderTargetWarning();
+  if (!sourceData || !targetData || problems.length){ updateSubmitState(); return; }
+  const payloadBytes = Math.ceil((sourceData.blob.size + targetData.file.size) * 4 / 3);
+  if (payloadBytes > MAX_PAYLOAD_BYTES){
+    showError("⛔ 送信サイズが約 " + fmtBytes(payloadBytes) + " で、RunPodの上限（約10MB）に近すぎます。対象ファイルを小さくしてから再試行してください。");
+    return;
+  }
+  submitting = true;
+  updateSubmitState();
+  $("statusBox").style.display = "block";
+  setStatus("ジョブを送信中…（約 " + fmtBytes(payloadBytes) + " をアップロードしています）");
+  $("progressBar").style.width = "5%";
+  try{
+    const balanceBefore = await fetchBalance();
+    const input = {
+      mode: "faceswap",
+      source_image_base64: sourceData.base64,
+      enhance: $("enhanceToggle").checked,
+      many_faces: $("manyFacesToggle").checked
+    };
+    const targetBase64 = await blobToBase64(targetData.file);
+    if (targetData.type === "video") input.target_video_base64 = targetBase64;
+    else input.target_image_base64 = targetBase64;
+    const endpoint = $("endpointId").value.trim();
+    const r = await fetchJson(jobUrl("/run", endpoint), {
+      method: "POST", headers: rpHeaders(), body: JSON.stringify({ input: input })
+    });
+    if (!r.ok || !r.data || !r.data.id){
+      throw new Error("送信失敗（HTTP " + r.status + "）: " +
+        (r.data ? JSON.stringify(r.data).slice(0, 500) : r.text.slice(0, 500)));
+    }
+    activeJob = {
+      jobId: r.data.id,
+      endpoint: endpoint,
+      submitTime: Date.now(),
+      progressStart: null,
+      autoCancelMinutes: autoCancelMinutes(),
+      targetType: targetData.type,
+      enhance: input.enhance,
+      manyFaces: input.many_faces,
+      balanceBefore: balanceBefore
+    };
+    deadlineCheckDone = true;
+    saveActiveJob();
+    submitting = false;
+    acquireWakeLock();
+    setStatus("⏳ キュー待ち（ワーカー起動中かも）…");
+    startJobUI();
+    schedulePoll(3000);
+  }catch(e){
+    submitting = false;
+    $("statusBox").style.display = "none";
+    showError("顔交換の開始に失敗しました。\n" + (e && e.message ? e.message : e) +
+      "\n\n※「Failed to fetch」の場合は通信エラーかCORS制限の可能性があります（README参照）。APIキーとエンドポイントIDも確認してください。");
+    updateSubmitState();
+  }
+});
+
+function schedulePoll(ms){
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(pollStatus, ms || 5000);
+}
+async function pollStatus(){
+  clearTimeout(pollTimer);
+  if (!activeJob || pollInFlight || finishing) return;
+  if (!$("apiKey").value.trim()){
+    setStatus("↩ 実行中のジョブがあります。RunPod APIキーを入力すると続きを確認できます。");
+    schedulePoll(5000);
+    return;
+  }
+  pollInFlight = true;
+  const jobId = activeJob.jobId;
+  try{
+    const r = await fetchJson(jobUrl("/status/" + encodeURIComponent(jobId), activeJob.endpoint),
+      { headers: rpHeaders() });
+    if (!activeJob || activeJob.jobId !== jobId) return; // キャンセル済み等
+    if (r.ok && r.data){
+      deadlineCheckDone = true;
+      const st = r.data.status;
+      if (st === "IN_QUEUE"){
+        setStatus("⏳ キュー待ち（ワーカー起動中かも・課金なし）…");
+      }else if (st === "IN_PROGRESS"){
+        if (!activeJob.progressStart){ activeJob.progressStart = Date.now(); saveActiveJob(); }
+        setStatus("🪞 顔を交換中…");
+      }else if (st === "COMPLETED"){
+        pollInFlight = false;
+        await finishJob(r.data);
+        return;
+      }else if (st === "FAILED" || st === "CANCELLED" || st === "TIMED_OUT"){
+        const errText = extractErrorText(r.data);
+        endJobUI();
+        showError((st === "FAILED" ? "顔交換に失敗しました。" :
+          st === "CANCELLED" ? "ジョブがキャンセルされました。" :
+          "ジョブがタイムアウトしました。") + (errText ? "\n\n" + errText : ""));
+        fetchBalance();
+        return;
+      }else{
+        setStatus("状態確認中…（" + (st || "不明") + "）");
+      }
+    }
+    // HTTPエラー・通信エラーは一時的なものとして次のポーリングで回復を試みる
+  }catch(e){ /* 同上 */ }
+  pollInFlight = false;
+  if (activeJob) schedulePoll(5000);
+}
+function extractErrorText(data){
+  if (!data) return "";
+  if (typeof data.error === "string" && data.error) return data.error.slice(0, 1000);
+  const out = data.output;
+  if (out && typeof out === "object" && typeof out.error === "string") return out.error.slice(0, 1000);
+  return "";
+}
+async function cancelJob(auto){
+  if (!activeJob || cancelling || finishing) return;
+  cancelling = true;
+  const job = activeJob;
+  setStatus(auto ? "⏰ 自動キャンセル中…" : "キャンセル中…");
+  try{
+    const r = await fetchJson(jobUrl("/cancel/" + encodeURIComponent(job.jobId), job.endpoint),
+      { method: "POST", headers: rpHeaders() });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    endJobUI();
+    showError(auto
+      ? "⏰ 送信から " + job.autoCancelMinutes + "分に達したため自動キャンセルしました。課金を止めています。コールドスタートが長かった場合は、設定で上限を延ばして再試行してください。"
+      : "キャンセルしました。");
+    fetchBalance();
+  }catch(e){
+    // キャンセルが届いていない可能性があるので、ジョブは残して状態確認を続ける
+    showError("キャンセル要求に失敗しました（" + (e && e.message ? e.message : e) +
+      "）。ジョブがまだ動いている可能性があるため、状態確認を続けます。もう一度キャンセルを試してください。");
+    schedulePoll(3000);
+  }finally{
+    cancelling = false;
+  }
+}
+$("cancelBtn").addEventListener("click", () => cancelJob(false));
+
+function resumeActiveJob(){
+  if (activeJob){ // このページで実行中: 復帰時に即確認＋Wake Lock再取得
+    acquireWakeLock();
+    pollStatus();
+    return;
+  }
+  const saved = LS.get("activeJob", null);
+  if (!saved || !saved.jobId) return;
+  activeJob = saved;
+  deadlineCheckDone = false; // まず状態確認。完了済みなら結果を受け取り、未完了で期限切れならその後に自動キャンセル
+  acquireWakeLock();
+  setStatus("↩ 前回のジョブの状態を確認中…");
+  startJobUI();
+  pollStatus();
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") resumeActiveJob();
+});
+
+// ---------- 結果の受け取り ----------
+// ワーカーの出力キー名に多少の揺れがあっても受け取れるよう、候補を広く見る。
+// 想定する正規形: { output: { video_base64 | image_base64, mime_type?, extension? } }
+function extractResult(data, targetType){
+  let out = data ? data.output : null;
+  if (typeof out === "string") out = { result_base64: out };
+  if (!out || typeof out !== "object") return null;
+  const nested = (out.output && typeof out.output === "object") ? out.output : {};
+  const resultObj = (out.result && typeof out.result === "object") ? out.result : {};
+  const videoKeys = ["video_base64","output_video_base64","result_video_base64","video","output_video","result_video"];
+  const imageKeys = ["image_base64","output_image_base64","result_image_base64","image","output_image","result_image"];
+  const genericKeys = ["result_base64","output_base64","file_base64","data_base64","result","output"];
+  function pick(keys){
+    for (const src of [out, nested, resultObj]){
+      for (const k of keys){
+        if (typeof src[k] === "string" && src[k].length > 100) return src[k];
+      }
+    }
+    return null;
+  }
+  let b64 = null, type = targetType;
+  if (targetType === "video"){ b64 = pick(videoKeys); if (!b64){ b64 = pick(imageKeys); if (b64) type = "image"; } }
+  else { b64 = pick(imageKeys); if (!b64){ b64 = pick(videoKeys); if (b64) type = "video"; } }
+  if (!b64) b64 = pick(genericKeys);
+  if (!b64) return null;
+  const mime = out.mime_type || out.mimeType || out.content_type || nested.mime_type || resultObj.mime_type || null;
+  const extRaw = out.extension || out.ext || out.format || nested.extension || resultObj.extension || null;
+  if (mime && mime.startsWith("video/")) type = "video";
+  if (mime && mime.startsWith("image/")) type = "image";
+  const ext = extRaw ? String(extRaw).replace(/^\./, "").toLowerCase()
+    : type === "video" ? "mp4" : (mime === "image/png" ? "png" : "jpg");
+  const blobType = mime || (type === "video"
+    ? (ext === "webm" ? "video/webm" : ext === "mov" ? "video/quicktime" : "video/mp4")
+    : (ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg"));
+  return { b64: b64, type: type, ext: ext, mime: blobType };
+}
+function safeSnippet(obj){
+  try{
+    return JSON.stringify(obj, (k, v) =>
+      (typeof v === "string" && v.length > 200) ? v.slice(0, 60) + "…（" + v.length + "文字）" : v
+    ).slice(0, 600);
+  }catch(e){ return String(obj).slice(0, 600); }
+}
+async function makeResultThumb(blob, type){
+  const url = URL.createObjectURL(blob);
+  try{
+    if (type === "image"){
+      const img = await loadImageElement(url);
+      return makeThumb(img, img.naturalWidth, img.naturalHeight);
+    }
+    const v = document.createElement("video");
+    v.muted = true; v.playsInline = true; v.preload = "auto";
+    const thumb = await new Promise(resolve => {
+      const timer = setTimeout(() => resolve(null), 3000);
+      v.addEventListener("loadeddata", () => {
+        try{ v.currentTime = Math.min(0.1, (v.duration || 1) / 2); }
+        catch(e){ clearTimeout(timer); resolve(null); }
+      });
+      v.addEventListener("seeked", () => {
+        clearTimeout(timer);
+        resolve(v.videoWidth ? makeThumb(v, v.videoWidth, v.videoHeight) : null);
+      });
+      v.addEventListener("error", () => { clearTimeout(timer); resolve(null); });
+      v.src = url;
+    });
+    return thumb;
+  }catch(e){
+    return null;
+  }finally{
+    URL.revokeObjectURL(url);
+  }
+}
+let resultUrl = null;
+function showResult(blob, type, ext, infoText){
+  if (resultUrl) URL.revokeObjectURL(resultUrl);
+  resultUrl = URL.createObjectURL(blob);
+  const v = $("resultVideo"), img = $("resultImage");
+  if (type === "video"){
+    img.style.display = "none"; img.removeAttribute("src");
+    v.src = resultUrl; v.style.display = "block";
+  }else{
+    try{ v.pause(); }catch(e){}
+    v.removeAttribute("src"); try{ v.load(); }catch(e){}
+    v.style.display = "none";
+    img.src = resultUrl; img.style.display = "block";
+  }
+  const link = $("downloadLink");
+  link.href = resultUrl;
+  link.download = "faceswap-" + new Date().toISOString().replace(/[:.]/g, "-") + "." + ext;
+  $("resultInfo").textContent = infoText;
+  $("resultBox").style.display = "block";
+  $("resultBox").scrollIntoView({ behavior: "smooth" });
+}
+async function finishJob(data){
+  if (finishing || !activeJob) return;
+  finishing = true;
+  const job = activeJob;
+  setStatus("✅ 完了。結果を受け取り中…");
+  try{
+    const extracted = extractResult(data, job.targetType);
+    if (!extracted){
+      endJobUI();
+      showError("完了しましたが、結果データ（video_base64 / image_base64）が見つかりませんでした。ワーカーの出力形式を確認してください。\n\n" +
+        safeSnippet(data.output || data));
+      fetchBalance();
+      return;
+    }
+    let blob;
+    try{ blob = base64ToBlob(extracted.b64, extracted.mime); }
+    catch(e){
+      endJobUI();
+      showError("結果データのデコード（base64）に失敗しました。ワーカーの出力が壊れている可能性があります。");
+      fetchBalance();
+      return;
+    }
+    const execSec = data.executionTime ? data.executionTime / 1000 : null;
+    const balanceAfter = await fetchBalance();
+    let costUSD = execSec ? execSec * COST_PER_SEC : null;
+    if (job.balanceBefore !== null && job.balanceBefore !== undefined && balanceAfter !== null){
+      const diff = job.balanceBefore - balanceAfter;
+      if (diff >= 0) costUSD = diff;
+    }
+    const thumb = await makeResultThumb(blob, extracted.type);
+    const rec = {
+      date: new Date().toISOString(),
+      jobId: job.jobId,
+      type: extracted.type,
+      ext: extracted.ext,
+      mime: extracted.mime,
+      blob: blob,
+      size: blob.size,
+      enhance: !!job.enhance,
+      manyFaces: !!job.manyFaces,
+      execSec: execSec,
+      costUSD: costUSD,
+      costJPY: costUSD === null ? null : costUSD * jpyRate(),
+      thumb: thumb
+    };
+    let savedNote = "履歴に保存済み";
+    try{
+      const existing = await histGetAll();
+      if (!(existing || []).some(r => r.jobId === job.jobId)) await histAdd(rec);
+      else savedNote = "履歴に保存済み（復帰時の再取得のため重複保存なし）";
+    }catch(e){
+      savedNote = "⚠ 履歴に保存できませんでした（" + (e && e.message ? e.message : e) + "）。今すぐダウンロードしてください";
+    }
+    endJobUI();
+    const info = (extracted.type === "video" ? "動画" : "画像") + " ／ " + fmtBytes(blob.size) +
+      (execSec ? " ／ 実行 " + fmtTime(execSec) : "") +
+      (costUSD !== null ? " ／ コスト約 " + fmtMoney(costUSD) : "") +
+      (balanceAfter !== null ? " ／ 残高 " + fmtJPY(balanceAfter) + "（" + fmtUSD(balanceAfter) + "）" : "") +
+      " ／ " + savedNote;
+    showResult(blob, extracted.type, extracted.ext, info);
+    beep();
+    renderHistory();
+  }finally{
+    finishing = false;
+  }
+}
+
+// ---------- 履歴 ----------
+const historyUrls = new Map();
+function revokeHistoryUrl(id){
+  const url = historyUrls.get(id);
+  if (url){ URL.revokeObjectURL(url); historyUrls.delete(id); }
+}
+async function updateStorageInfo(count, totalBytes){
+  let text = "保存済み: " + count + "件 ／ 結果合計 " + fmtBytes(totalBytes);
+  try{
+    if (navigator.storage && navigator.storage.estimate){
+      const est = await navigator.storage.estimate();
+      if (est && isFinite(est.usage))
+        text += " ／ このサイトの使用量 " + fmtBytes(est.usage) +
+          (isFinite(est.quota) && est.quota > 0 ? "（上限目安 " + fmtBytes(est.quota) + "）" : "");
+    }
+  }catch(e){}
+  $("historyStorageInfo").textContent = text;
+}
+async function renderHistory(){
+  const wrap = $("historyList");
+  [...historyUrls.keys()].forEach(revokeHistoryUrl);
+  let records;
+  try{
+    records = await histGetAll();
+  }catch(e){
+    wrap.innerHTML = "";
+    const p = document.createElement("p");
+    p.className = "note";
+    p.textContent = "⚠ このブラウザでは履歴（IndexedDB）が使えません（" +
+      (e && e.message ? e.message : e) + "）。結果はその場でダウンロードしてください。";
+    wrap.appendChild(p);
+    updateStorageInfo(0, 0);
+    return;
+  }
+  records = (records || []).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const total = records.reduce((sum, r) => sum + (r.size || (r.blob ? r.blob.size : 0)), 0);
+  updateStorageInfo(records.length, total);
+  wrap.innerHTML = "";
+  if (!records.length){
+    const p = document.createElement("p");
+    p.className = "note";
+    p.textContent = "過去の結果はまだありません。顔交換すると自動でここに保存されます。";
+    wrap.appendChild(p);
+    return;
+  }
+  records.forEach(rec => {
+    const div = document.createElement("div"); div.className = "videoItem";
+    div.innerHTML =
+      '<div class="head">' +
+        (rec.thumb ? '<img class="thumb" alt="">' : '<div class="noThumb">' + (rec.type === "video" ? "🎬" : "🖼") + "</div>") +
+        '<div class="info"><div class="t"></div><div class="s metaLine"></div></div>' +
+        '<span aria-hidden="true">▶</span>' +
+      "</div>" +
+      '<div class="player"></div>' +
+      '<div class="actions">' +
+        '<button class="btn-small viewBtn">' + (rec.type === "video" ? "▶ 再生" : "🖼 表示") + "</button>" +
+        '<button class="btn-small dlBtn">⬇ ダウンロード</button>' +
+        '<button class="btn-small delBtn">削除</button>' +
+      "</div>";
+    if (rec.thumb) div.querySelector("img.thumb").src = rec.thumb;
+    div.querySelector(".t").textContent =
+      new Date(rec.date).toLocaleString("ja-JP") + " ／ " + (rec.type === "video" ? "動画" : "画像");
+    const cost = rec.costJPY !== null && rec.costJPY !== undefined
+      ? " ／ ¥" + (Math.abs(rec.costJPY) < 100 ? rec.costJPY.toFixed(1) : Math.round(rec.costJPY).toLocaleString("ja-JP")) +
+        (rec.costUSD !== null && rec.costUSD !== undefined ? "（" + fmtUSD(rec.costUSD) + "）" : "")
+      : "";
+    div.querySelector(".metaLine").textContent =
+      "画質補正" + (rec.enhance ? "あり" : "なし") +
+      " ／ " + (rec.manyFaces ? "全員の顔" : "1人の顔") +
+      " ／ " + fmtBytes(rec.size || (rec.blob ? rec.blob.size : 0)) + cost;
+    const player = div.querySelector(".player");
+    const viewBtn = div.querySelector(".viewBtn");
+    function toggleView(){
+      if (player.classList.contains("open")){
+        player.innerHTML = "";
+        player.classList.remove("open");
+        viewBtn.textContent = rec.type === "video" ? "▶ 再生" : "🖼 表示";
+        revokeHistoryUrl(rec.id);
+        return;
+      }
+      if (!rec.blob){ alert("結果データが見つかりません"); return; }
+      const url = URL.createObjectURL(rec.blob);
+      historyUrls.set(rec.id, url);
+      if (rec.type === "video"){
+        const v = document.createElement("video");
+        v.controls = true; v.playsInline = true; v.loop = true; v.src = url;
+        player.appendChild(v);
+        v.play().catch(() => {});
+      }else{
+        const img = document.createElement("img");
+        img.alt = "顔交換の結果"; img.src = url;
+        player.appendChild(img);
+      }
+      player.classList.add("open");
+      viewBtn.textContent = "■ 閉じる";
+    }
+    div.querySelector(".head").addEventListener("click", toggleView);
+    viewBtn.addEventListener("click", toggleView);
+    div.querySelector(".dlBtn").addEventListener("click", () => {
+      if (!rec.blob){ alert("結果データが見つかりません"); return; }
+      const url = URL.createObjectURL(rec.blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "faceswap-" + String(rec.date || new Date().toISOString()).replace(/[:.]/g, "-") +
+        "." + (rec.ext || (rec.type === "video" ? "mp4" : "jpg"));
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    });
+    div.querySelector(".delBtn").addEventListener("click", async () => {
+      if (!confirm("この結果を履歴から削除しますか？（元に戻せません）")) return;
+      revokeHistoryUrl(rec.id);
+      try{ await histDelete(rec.id); }
+      catch(e){ alert("削除に失敗しました: " + (e && e.message ? e.message : e)); }
+      renderHistory();
+    });
+    wrap.appendChild(div);
+  });
+}
+$("historyClear").addEventListener("click", async () => {
+  if (!confirm("履歴を全部消しますか？（元に戻せません。必要な結果は先にダウンロードしてください）")) return;
+  [...historyUrls.keys()].forEach(revokeHistoryUrl);
+  try{
+    await histClear();
+    $("historyStatus").textContent = "履歴を全部消しました。";
+  }catch(e){
+    $("historyStatus").textContent = "⚠ 履歴の削除に失敗しました: " + (e && e.message ? e.message : e);
+  }
+  renderHistory();
+});
+
+// ---------- 初期化 ----------
+loadSettings();
+initFx();
+updateSubmitState();
+restoreSource();
+renderHistory();
+fetchBalance();
+resumeActiveJob();
+</script>
+</body>
+</html>
