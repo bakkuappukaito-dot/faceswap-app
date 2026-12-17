@@ -27,7 +27,7 @@ main{max-width:640px;margin:0 auto;padding:12px}
 section{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px;margin-bottom:12px}
 section h2{font-size:14px;margin:0 0 10px;color:var(--muted);letter-spacing:.05em}
 label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
-input[type=text],input[type=password],input[type=number]{width:100%;background:var(--card2);border:1px solid var(--border);border-radius:10px;color:var(--text);padding:11px;font-size:16px;font-family:inherit}
+input[type=text],input[type=password],input[type=number],select{width:100%;background:var(--card2);border:1px solid var(--border);border-radius:10px;color:var(--text);padding:11px;font-size:16px;font-family:inherit}
 button,.btnLink{background:var(--card2);color:var(--text);border:1px solid var(--border);border-radius:10px;padding:11px 16px;font-size:15px;cursor:pointer;font-family:inherit;text-align:center;text-decoration:none;display:inline-block}
 button:active,.btnLink:active{opacity:.75}
 button:disabled{opacity:.4;cursor:not-allowed}
@@ -72,6 +72,13 @@ input[type=file]{display:none}
 .videoItem .player video,.videoItem .player img{width:100%;border-radius:10px;background:#000}
 .videoItem .actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .videoItem .actions button{flex:1;min-width:70px}
+.segItem{display:flex;gap:8px;align-items:center;border:1px solid var(--border);border-radius:10px;padding:8px;margin-bottom:6px;background:var(--card2);font-size:13px}
+.segItem .grow{flex:1;min-width:0}
+.segItem .err{color:#ffb3c0;word-break:break-all}
+.badge{flex:0 0 auto;border:1px solid var(--border);border-radius:99px;padding:2px 9px;font-size:12px;color:var(--muted)}
+.badge.done{color:var(--ok);border-color:var(--ok)}
+.badge.failed{color:var(--err);border-color:var(--err)}
+.badge.busy{color:var(--warn);border-color:var(--warn)}
 </style>
 </head>
 <body>
@@ -134,7 +141,7 @@ input[type=file]{display:none}
     <button class="btn-small" id="clearTargetBtn">対象を消す</button>
   </div>
   <div class="warnBox" id="targetWarning" role="alert"></div>
-  <p class="note">上限: <strong>7MB以下・動画は60秒以下</strong>。RunPodへの送信上限（約10MB）に対して、base64化で約1.33倍に膨らむためです。対象ファイルは端末内に保存されません（再読み込みで消えます）。</p>
+  <p class="note">小さい動画・画像（<strong>7MB以下・動画60秒以下</strong>）はそのまま1回で送信します。それより大きい／長い動画は、<strong>最大200MB・10分まで</strong>、ブラウザ内で自動分割して順に処理し、最後に結合します（下の分割オプション参照）。通常の対象ファイルは端末内に保存されませんが、分割処理を開始すると、再読み込み後の再開用に元動画とセグメントをこの端末内（IndexedDB）に一時保存します。完了・破棄で削除されます。</p>
 </section>
 
 <section>
@@ -143,6 +150,31 @@ input[type=file]{display:none}
     <span>画質補正（enhance）<span class="sub">交換後の顔を高解像度化・補正します。少し時間がかかります</span></span></label>
   <label class="switch"><input type="checkbox" id="manyFacesToggle">
     <span>全員の顔を交換（many_faces）<span class="sub">オフ: 一番大きく写った顔だけ ／ オン: 検出できた全員の顔</span></span></label>
+  <div id="chunkOptions">
+    <label for="chunkSegSec">長尺動画の分割（1セグメントの長さ）</label>
+    <select id="chunkSegSec">
+      <option value="20">20秒ごと（画質優先・各6MB未満に調整）</option>
+      <option value="30" selected>30秒ごと（標準・各6MB未満に調整）</option>
+    </select>
+    <label for="chunkRes">長尺動画の解像度</label>
+    <select id="chunkRes">
+      <option value="480">480p（速い・容量小）</option>
+      <option value="720" selected>720p（標準・ワーカー出力上限）</option>
+    </select>
+    <label for="chunkBitrate">長尺動画の映像ビットレート上限</label>
+    <select id="chunkBitrate">
+      <option value="1500000">約1.5 Mbps（容量優先）</option>
+      <option value="2500000" selected>約2.5 Mbps（標準）</option>
+      <option value="4000000">約4 Mbps（画質優先・20秒分割推奨）</option>
+    </select>
+    <label for="chunkParallel">セグメントの同時送信数</label>
+    <select id="chunkParallel">
+      <option value="1">1件ずつ</option>
+      <option value="2" selected>2件まで</option>
+      <option value="3">3件まで</option>
+    </select>
+    <p class="note">分割はブラウザ内の再エンコードです。分割・結合は<strong>リアルタイム再生方式</strong>のため、それぞれ動画の長さぶん時間がかかり、タブを前面に開いたままにする必要があります。画質は再エンコード2回分（分割時・結合時）低下します。音声はWebAudio経由で保持を試みますが、端末・ブラウザによっては無音になる場合があります。結合結果の形式は端末対応によりMP4またはWebMです。</p>
+  </div>
 </section>
 
 <section>
@@ -156,6 +188,13 @@ input[type=file]{display:none}
       <div><div class="v" id="elapsedVal">0:00</div><div class="k">経過</div></div>
       <div><div class="v" id="remainVal">—</div><div class="k">自動停止まで</div></div>
       <div><div class="v" id="costVal">¥0</div><div class="k">推定コスト（実行分）</div></div>
+    </div>
+    <div id="chunkList"></div>
+    <div class="row" id="chunkActions" style="display:none;margin-top:8px">
+      <button id="chunkResumeBtn" style="display:none">▶ 続きを再開</button>
+      <button id="chunkRetryBtn" style="display:none">↻ 失敗分を再試行</button>
+      <button id="chunkMergeBtn" style="display:none">🔗 結合する</button>
+      <button class="btn-danger" id="chunkDiscardBtn" style="display:none">破棄</button>
     </div>
     <button class="btn-danger" id="cancelBtn" style="width:100%">キャンセルする</button>
     <p class="note">アプリを閉じたり再読み込みしても、ジョブはRunPod側で続きます。戻ってくると自動で状態確認を再開し、完了していれば結果を受け取ります。ただし自動キャンセルはこの画面が開いている間だけ働きます。</p>
@@ -193,6 +232,9 @@ const LS = {
 const COST_PER_SEC = 0.00037; // USD/sec (RTX 4090 serverless の目安)
 const MAX_TARGET_BYTES = 7 * 1024 * 1024;
 const MAX_DURATION_SEC = 60;
+const MAX_CHUNK_BYTES = 200 * 1024 * 1024;
+const MAX_CHUNK_DURATION_SEC = 600;
+const MAX_SEGMENT_BYTES = 6 * 1024 * 1024;
 const MAX_PAYLOAD_BYTES = 9.8 * 1024 * 1024; // base64込み送信サイズの安全上限
 
 // ---------- 為替・金額表示 ----------
@@ -257,7 +299,7 @@ function fmtTime(sec){
 }
 
 // ---------- 設定の保存・復元 ----------
-const SETTING_IDS = ["apiKey","endpointId","autoCancelMin","jpyRate","enhanceToggle","manyFacesToggle"];
+const SETTING_IDS = ["apiKey","endpointId","autoCancelMin","jpyRate","enhanceToggle","manyFacesToggle","chunkSegSec","chunkRes","chunkBitrate","chunkParallel"];
 function saveSettings(){
   const s = {};
   SETTING_IDS.forEach(id => { const el = $(id); s[id] = el.type === "checkbox" ? el.checked : el.value; });
@@ -274,6 +316,8 @@ function loadSettings(){
   if (!$("apiKey").value) $("settingsDetails").open = true;
 }
 SETTING_IDS.forEach(id => $(id).addEventListener("change", saveSettings));
+["chunkSegSec","chunkRes","chunkBitrate","chunkParallel"].forEach(id =>
+  $(id).addEventListener("change", () => { renderTargetWarning(); updateSubmitState(); }));
 $("apiKey").addEventListener("input", () => { saveSettings(); updateSubmitState(); });
 $("endpointId").addEventListener("input", updateSubmitState);
 $("jpyRate").addEventListener("change", () => { // 手動上書き
@@ -319,13 +363,13 @@ async function fetchBalance(){
 $("balanceRefresh").addEventListener("click", fetchBalance);
 
 // ---------- IndexedDB（顔写真・履歴） ----------
-const IDB_NAME = "faceswap-app", IDB_HISTORY = "history", IDB_SOURCE = "source";
+const IDB_NAME = "faceswap-app", IDB_HISTORY = "history", IDB_SOURCE = "source", IDB_CHUNK = "chunk";
 let idbPromise = null;
 function idbOpen(){
   if (!window.indexedDB) return Promise.reject(new Error("IndexedDBが使えません"));
   if (idbPromise) return idbPromise;
   idbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(IDB_NAME, 1);
+    const req = indexedDB.open(IDB_NAME, 2);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(IDB_HISTORY)){
@@ -334,6 +378,9 @@ function idbOpen(){
       }
       if (!db.objectStoreNames.contains(IDB_SOURCE)){
         db.createObjectStore(IDB_SOURCE, { keyPath: "id" });
+      }
+      if (!db.objectStoreNames.contains(IDB_CHUNK)){
+        db.createObjectStore(IDB_CHUNK, { keyPath: "id" });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -361,6 +408,9 @@ const histAdd = rec => idbTx("readwrite", s => s.add(rec), IDB_HISTORY);
 const histGetAll = () => idbTx("readonly", s => s.getAll(), IDB_HISTORY);
 const histDelete = id => idbTx("readwrite", s => s.delete(id), IDB_HISTORY);
 const histClear = () => idbTx("readwrite", s => s.clear(), IDB_HISTORY);
+const chunkPut = rec => idbTx("readwrite", s => s.put(rec), IDB_CHUNK);
+const chunkGet = id => idbTx("readonly", s => s.get(id), IDB_CHUNK);
+const chunkClearAll = () => idbTx("readwrite", s => s.clear(), IDB_CHUNK);
 
 function dataUrlToBlob(dataUrl){
   const parts = dataUrl.split(",");
@@ -510,17 +560,35 @@ function detectTargetType(file){
   if (/\.(jpg|jpeg|png|webp|gif|bmp|heic|heif|avif)$/.test(name)) return "image";
   return null;
 }
+function needsChunking(){
+  return !!(targetData && targetData.type === "video" &&
+    (targetData.file.size > MAX_TARGET_BYTES ||
+     (targetData.duration !== null && targetData.duration > MAX_DURATION_SEC)));
+}
+function chunkPlan(){
+  if (!needsChunking() || !targetData.duration) return null;
+  const segSec = Number($("chunkSegSec").value) || 30;
+  const count = Math.max(1, Math.ceil(targetData.duration / segSec));
+  return { segSec: segSec, count: count, duration: targetData.duration };
+}
 function targetProblems(){
   const problems = [];
   if (!targetData) return problems;
-  if (targetData.file.size > MAX_TARGET_BYTES){
-    problems.push("⛔ 対象ファイルが " + fmtBytes(targetData.file.size) + " で、上限の7MBを超えています。このままでは送信できません。\n" +
-      "・動画: 短く切り取る（トリミング）、解像度を720p以下に下げる、ビットレートを下げて書き出し直す\n" +
-      "・画像: 長辺を2048px程度まで縮小し、JPEGで保存し直す\n" +
-      "（RunPodへの送信上限が約10MBで、base64化すると約1.33倍に膨らむためです）");
+  if (targetData.type === "image"){
+    if (targetData.file.size > MAX_TARGET_BYTES){
+      problems.push("⛔ 対象画像が " + fmtBytes(targetData.file.size) + " で、上限の7MBを超えています。長辺を2048px程度まで縮小し、JPEGで保存し直してください。");
+    }
+    return problems;
   }
-  if (targetData.type === "video" && targetData.duration !== null && targetData.duration > MAX_DURATION_SEC){
-    problems.push("⛔ 動画が " + Math.round(targetData.duration) + "秒で、上限の60秒を超えています。60秒以内に切り取ってから選んでください（長尺は処理時間・課金・失敗率が上がります）。");
+  // video
+  if (targetData.file.size > MAX_CHUNK_BYTES){
+    problems.push("⛔ 動画が " + fmtBytes(targetData.file.size) + " で、分割処理の上限200MBを超えています。短く切り取るか、ビットレートを下げて書き出し直してください。");
+  }
+  if (targetData.duration !== null && targetData.duration > MAX_CHUNK_DURATION_SEC){
+    problems.push("⛔ 動画が " + Math.round(targetData.duration) + "秒で、分割処理の上限10分を超えています。10分以内に切り取ってください。");
+  }
+  if (needsChunking() && !targetData.duration){
+    problems.push("⛔ この動画はブラウザで長さを確認できないため、分割処理ができません。MP4（H.264）で書き出し直してから選んでください。");
   }
   return problems;
 }
@@ -528,6 +596,14 @@ function renderTargetWarning(){
   const problems = targetProblems();
   const box = $("targetWarning");
   if (problems.length){ box.style.display = "block"; box.textContent = problems.join("\n\n"); }
+  else if (needsChunking()){
+    const plan = chunkPlan();
+    box.style.display = "block";
+    box.textContent = "🧩 長尺モード: " + fmtBytes(targetData.file.size) + " ／ " +
+      Math.round(targetData.duration) + "秒の動画を、" + plan.segSec + "秒×" + plan.count +
+      "セグメントに分割して処理します。分割と結合はリアルタイム再生方式のため、それぞれ約" +
+      fmtTime(targetData.duration) + "かかり、タブを前面に開いたままにする必要があります。";
+  }
   else { box.style.display = "none"; box.textContent = ""; }
   return problems;
 }
@@ -613,16 +689,25 @@ let submitting = false;
 function updateSubmitState(){
   const btn = $("submitBtn"), hint = $("submitHint");
   let reason = "";
-  if (activeJob || submitting) reason = "実行中です。完了するかキャンセルすると、次を送信できます。";
+  if (activeJob || submitting || (typeof chunkSession !== "undefined" && chunkSession))
+    reason = "実行中です。完了するかキャンセル／破棄すると、次を送信できます。";
   else if (!$("apiKey").value.trim()) reason = "⚙️設定でRunPod APIキーを入力してください。";
   else if (!$("endpointId").value.trim()) reason = "⚙️設定でエンドポイントIDを入力してください。";
   else if (!sourceData) reason = "1. 元の顔（顔写真）を選んでください。";
   else if (!targetData) reason = "2. 対象の動画 / 画像を選んでください。";
   else if (targetProblems().length) reason = "対象ファイルが上限を超えています。上の警告を確認してください。";
   btn.disabled = !!reason;
-  hint.textContent = reason || ("送信サイズ約 " +
-    fmtBytes(Math.ceil((sourceData.blob.size + targetData.file.size) * 4 / 3)) +
-    "（base64込み）。課金はワーカー実行中のみで、目安は1分あたり約 " + fmtJPY(60 * COST_PER_SEC) + " です。");
+  if (reason){ hint.textContent = reason; return; }
+  if (needsChunking()){
+    const plan = chunkPlan();
+    hint.textContent = "🧩 長尺モード: " + plan.count + "セグメントに分割して送信します（各6MB未満）。" +
+      "分割・結合はそれぞれ約" + fmtTime(plan.duration) + "のリアルタイム処理です。" +
+      "課金はワーカー実行中のみで、同時送信分だけ並行して進みます。";
+  }else{
+    hint.textContent = "送信サイズ約 " +
+      fmtBytes(Math.ceil((sourceData.blob.size + targetData.file.size) * 4 / 3)) +
+      "（base64込み）。課金はワーカー実行中のみで、目安は1分あたり約 " + fmtJPY(60 * COST_PER_SEC) + " です。";
+  }
 }
 
 // ---------- ジョブ実行・ポーリング・復帰 ----------
@@ -677,10 +762,11 @@ function tickJob(){
 }
 
 $("submitBtn").addEventListener("click", async () => {
-  if (activeJob || submitting) return;
+  if (activeJob || submitting || chunkSession) return;
   hideError();
   const problems = renderTargetWarning();
   if (!sourceData || !targetData || problems.length){ updateSubmitState(); return; }
+  if (needsChunking()){ await startChunkSession(); return; }
   const payloadBytes = Math.ceil((sourceData.blob.size + targetData.file.size) * 4 / 3);
   if (payloadBytes > MAX_PAYLOAD_BYTES){
     showError("⛔ 送信サイズが約 " + fmtBytes(payloadBytes) + " で、RunPodの上限（約10MB）に近すぎます。対象ファイルを小さくしてから再試行してください。");
@@ -814,7 +900,7 @@ async function cancelJob(auto){
     cancelling = false;
   }
 }
-$("cancelBtn").addEventListener("click", () => cancelJob(false));
+$("cancelBtn").addEventListener("click", () => { if (chunkSession) cancelChunkWork(); else cancelJob(false); });
 
 function resumeActiveJob(){
   if (activeJob){ // このページで実行中: 復帰時に即確認＋Wake Lock再取得
@@ -832,7 +918,7 @@ function resumeActiveJob(){
   pollStatus();
 }
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") resumeActiveJob();
+  if (document.visibilityState === "visible"){ resumeActiveJob(); resumeChunkSession(); }
 });
 
 // ---------- 結果の受け取り ----------
@@ -995,6 +1081,708 @@ async function finishJob(data){
   }
 }
 
+// ---------- 長尺動画: 分割セグメント処理 ----------
+// 7MB/60秒を超える動画をブラウザ内で再エンコード分割し、
+// セグメントごとに faceswap ジョブを送って、結果をリアルタイム結合する。
+// 元動画・セグメント・結果は IndexedDB (chunk ストア) に一時保存し、
+// 再読み込み後も再開できる（分割・結合の再開は再生を伴うためボタン操作が必要）。
+let chunkSession = null; // {id, phase, startedAt, endpoint, enhance, manyFaces, segSec, res, bitrate, parallel, autoCancelMinutes, balanceBefore, duration, segments:[{idx,start,end,state,jobId,submitTime,progressStart,execSec,error,attempts,inSize,outSize}]}
+let chunkCancelRequested = false;
+let chunkExtracting = false, chunkMerging = false, chunkScheduling = false;
+let chunkTickTimer = null, chunkAudioCtx = null;
+
+const SEG_STATE_LABEL = {
+  pending: "待機", extracting: "分割中", ready: "送信待ち", queued: "キュー待ち",
+  running: "交換中", done: "完了", failed: "失敗", cancelled: "停止"
+};
+function sleepMs(ms){ return new Promise(r => setTimeout(r, ms)); }
+async function persistChunkSession(){
+  if (!chunkSession) return;
+  try{ await chunkPut({ id: "session", session: chunkSession }); }catch(e){}
+}
+function chunkPhaseText(){
+  if (!chunkSession) return "";
+  const segs = chunkSession.segments;
+  const done = segs.filter(x => x.state === "done").length;
+  const failed = segs.filter(x => x.state === "failed").length;
+  const base = "🧩 長尺モード（全" + segs.length + "セグメント・完了" + done +
+    (failed ? "・失敗" + failed : "") + "）";
+  if (chunkSession.phase === "extracting") return base + " — 分割中（リアルタイム・タブを前面に）…";
+  if (chunkSession.phase === "submitting") return base + " — 顔交換中…";
+  if (chunkSession.phase === "merging") return base + " — 結合中（リアルタイム・タブを前面に）…";
+  if (chunkSession.phase === "needs-merge") return base + " — 全セグメント完了。「結合する」を押してください";
+  if (chunkSession.phase === "paused") return base + " — 停止中。「続きを再開」か「破棄」を選んでください";
+  return base;
+}
+function renderChunkList(){
+  const wrap = $("chunkList");
+  wrap.innerHTML = "";
+  if (!chunkSession){ $("chunkActions").style.display = "none"; return; }
+  chunkSession.segments.forEach(seg => {
+    const div = document.createElement("div");
+    div.className = "segItem";
+    const badgeCls = seg.state === "done" ? "badge done"
+      : seg.state === "failed" ? "badge failed"
+      : ["extracting","queued","running"].includes(seg.state) ? "badge busy" : "badge";
+    div.innerHTML =
+      '<div class="grow"><div></div>' +
+      (seg.error ? '<div class="err"></div>' : "") + "</div>" +
+      '<span class="' + badgeCls + '"></span>' +
+      (seg.state === "failed" ? '<button class="btn-small segRetry" data-idx="' + seg.idx + '">再試行</button>' : "");
+    div.querySelector(".grow div").textContent =
+      "#" + (seg.idx + 1) + " " + fmtTime(seg.start) + "〜" + fmtTime(seg.end) +
+      (seg.inSize ? " ／ " + fmtBytes(seg.inSize) : "") +
+      (seg.attempts > 1 ? " ／ " + seg.attempts + "回目" : "");
+    if (seg.error) div.querySelector(".err").textContent = seg.error;
+    div.querySelector(".badge").textContent = SEG_STATE_LABEL[seg.state] || seg.state;
+    wrap.appendChild(div);
+  });
+  wrap.querySelectorAll(".segRetry").forEach(btn => {
+    btn.addEventListener("click", () => retryChunkSegment(Number(btn.dataset.idx)));
+  });
+  const segs = chunkSession.segments;
+  const anyFailed = segs.some(x => x.state === "failed");
+  const allDone = segs.every(x => x.state === "done");
+  const busy = chunkExtracting || chunkMerging || chunkScheduling;
+  $("chunkActions").style.display = "flex";
+  $("chunkResumeBtn").style.display =
+    (!busy && !allDone && chunkSession.phase !== "needs-merge") ? "" : "none";
+  $("chunkRetryBtn").style.display = (!busy && anyFailed) ? "" : "none";
+  $("chunkMergeBtn").style.display = (!busy && allDone) ? "" : "none";
+  $("chunkDiscardBtn").style.display = busy ? "none" : "";
+  setStatus(chunkPhaseText());
+}
+function chunkTick(){
+  if (!chunkSession) return;
+  const now = Date.now();
+  $("elapsedVal").textContent = fmtTime((now - chunkSession.startedAt) / 1000);
+  $("remainVal").textContent = "—";
+  let execSec = 0;
+  chunkSession.segments.forEach(seg => {
+    if (seg.execSec) execSec += seg.execSec;
+    else if (seg.progressStart && (seg.state === "running"))
+      execSec += Math.max(0, (now - seg.progressStart) / 1000);
+  });
+  $("costVal").textContent = fmtJPY(execSec * COST_PER_SEC);
+  const segs = chunkSession.segments;
+  const extracted = segs.filter(x => ["ready","queued","running","done","failed"].includes(x.state)).length;
+  const done = segs.filter(x => x.state === "done").length;
+  let pct = segs.length ? (extracted / segs.length) * 20 + (done / segs.length) * 60 : 0;
+  if (chunkSession.phase === "merging") pct = 80 + (chunkSession.mergeProgress || 0) * 20;
+  if (chunkSession.phase === "needs-merge") pct = 80;
+  $("progressBar").style.width = Math.min(100, pct) + "%";
+}
+function startChunkUI(){
+  $("statusBox").style.display = "block";
+  clearInterval(chunkTickTimer);
+  chunkTickTimer = setInterval(chunkTick, 1000);
+  renderChunkList();
+  chunkTick();
+  updateSubmitState();
+}
+function endChunkUI(){
+  clearInterval(chunkTickTimer);
+  $("chunkList").innerHTML = "";
+  $("chunkActions").style.display = "none";
+  $("statusBox").style.display = "none";
+  updateSubmitState();
+}
+function pickRecorderMime(){
+  const candidates = [
+    "video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4",
+    "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"
+  ];
+  if (!window.MediaRecorder) return null;
+  for (const m of candidates){
+    try{ if (MediaRecorder.isTypeSupported(m)) return m; }catch(e){}
+  }
+  return "";
+}
+function scaledDims(w, h, res){
+  const maxW = res >= 720 ? 1280 : 854, maxH = res >= 720 ? 720 : 480;
+  const scale = Math.min(1, maxW / w, maxH / h);
+  const even = n => Math.max(2, Math.round(n / 2) * 2);
+  return { w: even(w * scale), h: even(h * scale) };
+}
+function ensureChunkAudioCtx(){
+  if (!chunkAudioCtx){
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) chunkAudioCtx = new AC();
+  }
+  if (chunkAudioCtx && chunkAudioCtx.state === "suspended")
+    chunkAudioCtx.resume().catch(() => {});
+  return chunkAudioCtx;
+}
+// video要素の音声を録音用ストリームへ分岐（スピーカーには出さない）
+function attachAudioCapture(videoEl){
+  const ctx = ensureChunkAudioCtx();
+  if (!ctx) return null;
+  try{
+    const src = ctx.createMediaElementSource(videoEl);
+    const dest = ctx.createMediaStreamDestination();
+    src.connect(dest);
+    const mute = ctx.createGain(); mute.gain.value = 0;
+    src.connect(mute); mute.connect(ctx.destination);
+    return dest;
+  }catch(e){ return null; }
+}
+function loadVideoMeta(url){
+  return new Promise((resolve, reject) => {
+    const v = document.createElement("video");
+    v.muted = false; v.playsInline = true; v.preload = "auto";
+    v.addEventListener("loadedmetadata", () => resolve(v), { once: true });
+    v.addEventListener("error", () =>
+      reject(new Error("動画をブラウザで再生できませんでした。MP4（H.264）で書き出し直してください。")), { once: true });
+    v.src = url;
+  });
+}
+function seekVideo(v, t){
+  return new Promise((resolve, reject) => {
+    if (Math.abs(v.currentTime - t) < 0.05 && v.readyState >= 2){ resolve(); return; }
+    const timer = setTimeout(() => { cleanup(); resolve(); }, 8000);
+    const cleanup = () => { clearTimeout(timer); v.removeEventListener("seeked", onSeeked); };
+    const onSeeked = () => { cleanup(); resolve(); };
+    v.addEventListener("seeked", onSeeked);
+    try{ v.currentTime = t; }catch(e){ cleanup(); reject(e); }
+  });
+}
+// 1区間を canvas + MediaRecorder で再エンコードする（リアルタイム）
+async function encodeRange(videoEl, canvas, audioDest, start, end, videoBps){
+  const mime = pickRecorderMime();
+  if (mime === null) throw new Error("このブラウザはMediaRecorderに未対応のため分割できません。");
+  await seekVideo(videoEl, start);
+  const stream = canvas.captureStream(30);
+  if (audioDest) audioDest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+  const rec = new MediaRecorder(stream, {
+    mimeType: mime || undefined,
+    videoBitsPerSecond: videoBps,
+    audioBitsPerSecond: 128000
+  });
+  const chunks = [];
+  rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  const stopped = new Promise(r => { rec.onstop = r; });
+  const ctx2d = canvas.getContext("2d");
+  let rafId = null, finished = false;
+  const draw = () => {
+    if (finished) return;
+    try{ ctx2d.drawImage(videoEl, 0, 0, canvas.width, canvas.height); }catch(e){}
+    rafId = requestAnimationFrame(draw);
+  };
+  rec.start(250);
+  draw();
+  try{
+    await videoEl.play();
+  }catch(e){
+    finished = true; cancelAnimationFrame(rafId);
+    try{ rec.stop(); }catch(e2){}
+    throw new Error("動画再生を開始できませんでした。タブを前面にして「続きを再開」を押してください。");
+  }
+  const deadline = Date.now() + (end - start + 20) * 1000;
+  while (!finished){
+    if (chunkCancelRequested) break;
+    if (videoEl.ended || videoEl.currentTime >= end - 0.03) break;
+    if (Date.now() > deadline) break;
+    await sleepMs(100);
+  }
+  finished = true;
+  cancelAnimationFrame(rafId);
+  try{ ctx2d.drawImage(videoEl, 0, 0, canvas.width, canvas.height); }catch(e){}
+  try{ videoEl.pause(); }catch(e){}
+  await sleepMs(150);
+  try{ rec.stop(); }catch(e){}
+  await stopped;
+  if (chunkCancelRequested) throw new Error("__chunk_cancelled__");
+  const type = (mime || "video/webm").split(";")[0];
+  return new Blob(chunks, { type: type });
+}
+async function extractAllSegments(){
+  if (chunkExtracting || !chunkSession) return;
+  chunkExtracting = true;
+  chunkCancelRequested = false;
+  chunkSession.phase = "extracting";
+  await persistChunkSession();
+  renderChunkList();
+  acquireWakeLock();
+  let url = null;
+  try{
+    const targetRec = await chunkGet("target");
+    if (!targetRec || !targetRec.blob)
+      throw new Error("元動画が端末内に見つかりません。対象を選び直して最初から実行してください（破棄してから）。");
+    url = URL.createObjectURL(targetRec.blob);
+    const videoEl = await loadVideoMeta(url);
+    const dims = scaledDims(videoEl.videoWidth || 1280, videoEl.videoHeight || 720, chunkSession.res);
+    const canvas = document.createElement("canvas");
+    canvas.width = dims.w; canvas.height = dims.h;
+    const audioDest = attachAudioCapture(videoEl);
+    if (!audioDest) videoEl.muted = true;
+    for (const seg of chunkSession.segments){
+      if (chunkCancelRequested) break;
+      if (["ready","queued","running","done"].includes(seg.state)) continue;
+      seg.state = "extracting"; seg.error = null;
+      renderChunkList(); await persistChunkSession();
+      const segDur = seg.end - seg.start;
+      // 各セグメント6MB未満になるようビットレートを制限
+      const budgetBps = Math.floor((5.7 * 1024 * 1024 * 8) / segDur) - 140000;
+      let videoBps = Math.max(400000, Math.min(chunkSession.bitrate, budgetBps));
+      let blob = null;
+      for (let attempt = 0; attempt < 3; attempt++){
+        blob = await encodeRange(videoEl, canvas, audioDest, seg.start, seg.end, videoBps);
+        if (blob.size <= MAX_SEGMENT_BYTES) break;
+        videoBps = Math.floor(videoBps * (MAX_SEGMENT_BYTES / blob.size) * 0.9);
+        if (videoBps < 250000) break;
+      }
+      if (!blob || blob.size === 0) throw new Error("セグメント#" + (seg.idx + 1) + "の分割結果が空でした。");
+      if (blob.size > MAX_SEGMENT_BYTES)
+        throw new Error("セグメント#" + (seg.idx + 1) + "が6MBを超えました（" + fmtBytes(blob.size) +
+          "）。分割を20秒・ビットレートを下げて最初から実行してください。");
+      await chunkPut({ id: "seg-in-" + seg.idx, blob: blob });
+      seg.inSize = blob.size;
+      seg.state = "ready";
+      renderChunkList(); await persistChunkSession();
+    }
+    if (chunkCancelRequested){
+      chunkSession.phase = "paused";
+      chunkSession.segments.forEach(x => { if (x.state === "extracting") x.state = "pending"; });
+    }else{
+      chunkSession.phase = "submitting";
+    }
+    await persistChunkSession();
+    renderChunkList();
+  }catch(e){
+    if (e && e.message === "__chunk_cancelled__"){
+      chunkSession.phase = "paused";
+      chunkSession.segments.forEach(x => { if (x.state === "extracting") x.state = "pending"; });
+      await persistChunkSession(); renderChunkList();
+    }else{
+      chunkSession.phase = "paused";
+      await persistChunkSession(); renderChunkList();
+      showError("分割に失敗しました。\n" + (e && e.message ? e.message : e));
+    }
+  }finally{
+    chunkExtracting = false;
+    if (url) URL.revokeObjectURL(url);
+    renderChunkList();
+  }
+  if (chunkSession && chunkSession.phase === "submitting") scheduleChunkSegments();
+}
+async function chunkSourceBase64(){
+  const rec = await chunkGet("source");
+  if (rec && rec.blob) return blobToBase64(rec.blob);
+  if (sourceData) return sourceData.base64;
+  await restoreSource();
+  if (sourceData) return sourceData.base64;
+  throw new Error("元の顔が見つかりません。顔写真を選び直してください。");
+}
+async function runSegmentJob(seg){
+  seg.attempts = (seg.attempts || 0) + 1;
+  seg.error = null;
+  try{
+    const inRec = await chunkGet("seg-in-" + seg.idx);
+    if (!inRec || !inRec.blob) throw new Error("分割済みセグメントが見つかりません。");
+    const input = {
+      mode: "faceswap",
+      source_image_base64: await chunkSourceBase64(),
+      target_video_base64: await blobToBase64(inRec.blob),
+      enhance: chunkSession.enhance,
+      many_faces: chunkSession.manyFaces,
+      // 応答サイズ上限対策: セグメント結果も約5.5MB以下に収める
+      max_output_bitrate_kbps: Math.max(400, Math.min(3000,
+        Math.floor((5.5 * 1024 * 1024 * 8) / Math.max(1, seg.end - seg.start) / 1000) - 128))
+    };
+    seg.state = "queued"; seg.submitTime = Date.now(); seg.progressStart = null; seg.jobId = null;
+    renderChunkList(); await persistChunkSession();
+    const r = await fetchJson(jobUrl("/run", chunkSession.endpoint), {
+      method: "POST", headers: rpHeaders(), body: JSON.stringify({ input: input })
+    });
+    if (!r.ok || !r.data || !r.data.id)
+      throw new Error("送信失敗（HTTP " + r.status + "）: " +
+        (r.data ? JSON.stringify(r.data).slice(0, 300) : r.text.slice(0, 300)));
+    seg.jobId = r.data.id;
+    renderChunkList(); await persistChunkSession();
+    await pollSegmentJob(seg);
+  }catch(e){
+    if (seg.state !== "cancelled"){
+      seg.state = "failed";
+      seg.error = e && e.message ? e.message : String(e);
+    }
+    renderChunkList(); await persistChunkSession();
+  }
+}
+async function pollSegmentJob(seg){
+  const limitSec = chunkSession.autoCancelMinutes * 60;
+  while (chunkSession && seg.jobId){
+    if (chunkCancelRequested){
+      try{
+        await fetchJson(jobUrl("/cancel/" + encodeURIComponent(seg.jobId), chunkSession.endpoint),
+          { method: "POST", headers: rpHeaders() });
+      }catch(e){}
+      seg.state = "cancelled"; seg.jobId = null;
+      renderChunkList(); await persistChunkSession();
+      return;
+    }
+    if ((Date.now() - seg.submitTime) / 1000 >= limitSec){
+      try{
+        await fetchJson(jobUrl("/cancel/" + encodeURIComponent(seg.jobId), chunkSession.endpoint),
+          { method: "POST", headers: rpHeaders() });
+      }catch(e){}
+      seg.state = "failed";
+      seg.error = "自動キャンセル（送信から" + chunkSession.autoCancelMinutes + "分）。再試行できます。";
+      renderChunkList(); await persistChunkSession();
+      return;
+    }
+    let r = null;
+    try{
+      r = await fetchJson(jobUrl("/status/" + encodeURIComponent(seg.jobId), chunkSession.endpoint),
+        { headers: rpHeaders() });
+    }catch(e){ /* 一時的な通信エラーは継続 */ }
+    if (r && r.ok && r.data){
+      const st = r.data.status;
+      if (st === "IN_QUEUE"){
+        if (seg.state !== "queued"){ seg.state = "queued"; renderChunkList(); }
+      }else if (st === "IN_PROGRESS"){
+        if (!seg.progressStart) seg.progressStart = Date.now();
+        if (seg.state !== "running"){ seg.state = "running"; renderChunkList(); await persistChunkSession(); }
+      }else if (st === "COMPLETED"){
+        const extracted = extractResult(r.data, "video");
+        if (!extracted) throw new Error("結果データが見つかりませんでした。");
+        const blob = base64ToBlob(extracted.b64, extracted.mime);
+        await chunkPut({ id: "seg-out-" + seg.idx, blob: blob, ext: extracted.ext, mime: extracted.mime });
+        seg.outSize = blob.size;
+        seg.execSec = r.data.executionTime ? r.data.executionTime / 1000 : seg.execSec;
+        seg.state = "done"; seg.error = null;
+        renderChunkList(); await persistChunkSession();
+        return;
+      }else if (st === "FAILED" || st === "CANCELLED" || st === "TIMED_OUT"){
+        seg.state = "failed";
+        seg.error = extractErrorText(r.data) || ("ジョブが" + st + "になりました。再試行できます。");
+        renderChunkList(); await persistChunkSession();
+        return;
+      }
+    }
+    await sleepMs(5000);
+  }
+}
+async function scheduleChunkSegments(){
+  if (chunkScheduling || !chunkSession) return;
+  chunkScheduling = true;
+  chunkCancelRequested = false;
+  chunkSession.phase = "submitting";
+  renderChunkList();
+  acquireWakeLock();
+  try{
+    const running = new Map();
+    while (chunkSession && !chunkCancelRequested){
+      // 送信済みジョブのポーリング再開（再読み込み後）
+      chunkSession.segments.forEach(seg => {
+        if ((seg.state === "queued" || seg.state === "running") && seg.jobId && !running.has(seg.idx)){
+          running.set(seg.idx, pollSegmentJob(seg).catch(e => {
+            seg.state = "failed"; seg.error = e && e.message ? e.message : String(e);
+          }).finally(() => running.delete(seg.idx)));
+        }
+      });
+      const ready = chunkSession.segments.filter(x => x.state === "ready");
+      while (ready.length && running.size < chunkSession.parallel && !chunkCancelRequested){
+        const seg = ready.shift();
+        seg.state = "queued";
+        running.set(seg.idx, runSegmentJob(seg).finally(() => running.delete(seg.idx)));
+      }
+      renderChunkList();
+      const active = chunkSession.segments.some(x => ["ready","queued","running"].includes(x.state));
+      if (!active && running.size === 0) break;
+      await sleepMs(1000);
+    }
+  }finally{
+    chunkScheduling = false;
+    if (chunkSession){
+      const segs = chunkSession.segments;
+      if (segs.every(x => x.state === "done")) chunkSession.phase = "needs-merge";
+      else if (chunkCancelRequested) chunkSession.phase = "paused";
+      else chunkSession.phase = "paused"; // 失敗分あり: 再試行待ち
+      await persistChunkSession();
+      renderChunkList();
+      fetchBalance();
+      if (chunkSession.phase === "needs-merge"){
+        beep();
+        showError("✅ 全セグメントの顔交換が完了しました。「🔗 結合する」を押すと、リアルタイム結合（約" +
+          fmtTime(chunkSession.duration) + "）を開始します。タブを前面に開いたままにしてください。");
+      }
+    }
+  }
+}
+async function retryChunkSegment(idx){
+  if (!chunkSession || chunkScheduling) return;
+  const seg = chunkSession.segments[idx];
+  if (!seg) return;
+  hideError();
+  if (seg.state === "failed" || seg.state === "cancelled"){
+    // 分割済みデータがあれば送信から、なければ分割から
+    const inRec = await chunkGet("seg-in-" + idx).catch(() => null);
+    seg.state = inRec && inRec.blob ? "ready" : "pending";
+    seg.error = null; seg.jobId = null;
+    await persistChunkSession(); renderChunkList();
+  }
+  resumeChunkWork();
+}
+async function resumeChunkWork(){
+  if (!chunkSession) return;
+  hideError();
+  chunkCancelRequested = false;
+  const needsExtract = chunkSession.segments.some(x =>
+    ["pending","extracting","cancelled"].includes(x.state));
+  chunkSession.segments.forEach(x => { if (x.state === "cancelled") x.state = "pending"; });
+  if (needsExtract){
+    await extractAllSegments();
+  }else{
+    chunkSession.segments.forEach(x => { if (x.state === "failed") x.state = "ready"; });
+    await persistChunkSession();
+    scheduleChunkSegments();
+  }
+}
+async function mergeChunkSegments(){
+  if (chunkMerging || !chunkSession) return;
+  if (!chunkSession.segments.every(x => x.state === "done")) return;
+  chunkMerging = true;
+  chunkCancelRequested = false;
+  chunkSession.phase = "merging";
+  chunkSession.mergeProgress = 0;
+  hideError();
+  renderChunkList();
+  acquireWakeLock();
+  const urls = [];
+  try{
+    const mime = pickRecorderMime();
+    if (mime === null) throw new Error("このブラウザはMediaRecorderに未対応のため結合できません。");
+    // 先頭セグメントでキャンバス寸法を決める
+    const firstRec = await chunkGet("seg-out-0");
+    if (!firstRec || !firstRec.blob) throw new Error("セグメント#1の結果が見つかりません。");
+    const firstUrl = URL.createObjectURL(firstRec.blob); urls.push(firstUrl);
+    const probe = await loadVideoMeta(firstUrl);
+    const dims = scaledDims(probe.videoWidth || 1280, probe.videoHeight || 720, chunkSession.res);
+    const canvas = document.createElement("canvas");
+    canvas.width = dims.w; canvas.height = dims.h;
+    const stream = canvas.captureStream(30);
+    const ctx = ensureChunkAudioCtx();
+    let audioDest = null;
+    if (ctx){
+      audioDest = ctx.createMediaStreamDestination();
+      audioDest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+    }
+    const rec = new MediaRecorder(stream, {
+      mimeType: mime || undefined,
+      videoBitsPerSecond: chunkSession.res >= 720 ? 5000000 : 2500000,
+      audioBitsPerSecond: 128000
+    });
+    const chunks = [];
+    rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    const stopped = new Promise(r => { rec.onstop = r; });
+    rec.start(500);
+    const ctx2d = canvas.getContext("2d");
+    let elapsedBefore = 0;
+    for (const seg of chunkSession.segments){
+      if (chunkCancelRequested) break;
+      const outRec = seg.idx === 0 ? firstRec : await chunkGet("seg-out-" + seg.idx);
+      if (!outRec || !outRec.blob) throw new Error("セグメント#" + (seg.idx + 1) + "の結果が見つかりません。");
+      const url = seg.idx === 0 ? firstUrl : URL.createObjectURL(outRec.blob);
+      if (seg.idx !== 0) urls.push(url);
+      const v = await loadVideoMeta(url);
+      if (!(ctx && audioDest)) v.muted = true;
+      if (ctx && audioDest){
+        try{
+          const src = ctx.createMediaElementSource(v);
+          src.connect(audioDest);
+          const mute = ctx.createGain(); mute.gain.value = 0;
+          src.connect(mute); mute.connect(ctx.destination);
+        }catch(e){}
+      }
+      let rafId = null, done = false;
+      const draw = () => {
+        if (done) return;
+        try{ ctx2d.drawImage(v, 0, 0, canvas.width, canvas.height); }catch(e){}
+        chunkSession.mergeProgress =
+          Math.min(1, (elapsedBefore + (v.currentTime || 0)) / Math.max(1, chunkSession.duration));
+        chunkTick();
+        rafId = requestAnimationFrame(draw);
+      };
+      draw();
+      try{ await v.play(); }
+      catch(e){
+        done = true; cancelAnimationFrame(rafId);
+        throw new Error("再生を開始できませんでした。タブを前面にして「結合する」を押し直してください。");
+      }
+      const segDur = seg.end - seg.start;
+      const deadline = Date.now() + (segDur + 20) * 1000;
+      while (!v.ended && !chunkCancelRequested && Date.now() < deadline) await sleepMs(100);
+      done = true; cancelAnimationFrame(rafId);
+      try{ ctx2d.drawImage(v, 0, 0, canvas.width, canvas.height); }catch(e){}
+      try{ v.pause(); }catch(e){}
+      elapsedBefore += segDur;
+    }
+    await sleepMs(200);
+    try{ rec.stop(); }catch(e){}
+    await stopped;
+    if (chunkCancelRequested) throw new Error("__chunk_cancelled__");
+    const type = (mime || "video/webm").split(";")[0];
+    const ext = type === "video/mp4" ? "mp4" : "webm";
+    const blob = new Blob(chunks, { type: type });
+    if (!blob.size) throw new Error("結合結果が空でした。");
+    const balanceAfter = await fetchBalance();
+    let costUSD = null;
+    const execTotal = chunkSession.segments.reduce((a, x) => a + (x.execSec || 0), 0);
+    if (execTotal) costUSD = execTotal * COST_PER_SEC;
+    if (chunkSession.balanceBefore !== null && chunkSession.balanceBefore !== undefined && balanceAfter !== null){
+      const diff = chunkSession.balanceBefore - balanceAfter;
+      if (diff >= 0) costUSD = diff;
+    }
+    const thumb = await makeResultThumb(blob, "video");
+    const recHist = {
+      date: new Date().toISOString(),
+      jobId: chunkSession.id,
+      type: "video", ext: ext, mime: type, blob: blob, size: blob.size,
+      enhance: !!chunkSession.enhance, manyFaces: !!chunkSession.manyFaces,
+      execSec: execTotal || null, costUSD: costUSD,
+      costJPY: costUSD === null ? null : costUSD * jpyRate(),
+      thumb: thumb, segments: chunkSession.segments.length
+    };
+    let savedNote = "履歴に保存済み";
+    try{
+      const existing = await histGetAll();
+      if (!(existing || []).some(r => r.jobId === chunkSession.id)) await histAdd(recHist);
+    }catch(e){
+      savedNote = "⚠ 履歴に保存できませんでした。今すぐダウンロードしてください";
+    }
+    const info = "動画（長尺・" + chunkSession.segments.length + "セグメント結合） ／ " + fmtBytes(blob.size) +
+      (costUSD !== null ? " ／ コスト約 " + fmtMoney(costUSD) : "") +
+      (balanceAfter !== null ? " ／ 残高 " + fmtJPY(balanceAfter) + "（" + fmtUSD(balanceAfter) + "）" : "") +
+      " ／ " + savedNote;
+    // 一時データを掃除してから結果表示
+    chunkSession = null;
+    try{ await chunkClearAll(); }catch(e){}
+    endChunkUI();
+    releaseWakeLock();
+    showResult(blob, "video", ext, info);
+    beep();
+    renderHistory();
+  }catch(e){
+    if (chunkSession){
+      chunkSession.phase = chunkSession.segments.every(x => x.state === "done") ? "needs-merge" : "paused";
+      await persistChunkSession();
+      renderChunkList();
+    }
+    if (!e || e.message !== "__chunk_cancelled__")
+      showError("結合に失敗しました。セグメント結果は保持されているので、「結合する」で再試行できます。\n" +
+        (e && e.message ? e.message : e));
+  }finally{
+    chunkMerging = false;
+    urls.forEach(u => URL.revokeObjectURL(u));
+    if (chunkSession) renderChunkList();
+  }
+}
+async function cancelChunkWork(){
+  if (!chunkSession) return;
+  chunkCancelRequested = true;
+  setStatus("停止中…（実行中ジョブをキャンセルしています）");
+  const actives = chunkSession.segments.filter(x => x.jobId && ["queued","running"].includes(x.state));
+  await Promise.all(actives.map(seg =>
+    fetchJson(jobUrl("/cancel/" + encodeURIComponent(seg.jobId), chunkSession.endpoint),
+      { method: "POST", headers: rpHeaders() }).catch(() => null)));
+  actives.forEach(seg => { seg.state = "cancelled"; seg.jobId = null; });
+  if (!chunkExtracting && !chunkMerging && !chunkScheduling){
+    chunkSession.phase = "paused";
+    await persistChunkSession();
+  }
+  renderChunkList();
+  showError("停止しました。分割済み・完了済みセグメントは保持されています。「続きを再開」で再開、「破棄」で一時データを削除できます。");
+  fetchBalance();
+}
+async function discardChunkWork(){
+  if (!chunkSession) return;
+  if (!confirm("長尺処理の一時データ（元動画・セグメント・途中結果）を全部削除しますか？")) return;
+  chunkCancelRequested = true;
+  chunkSession = null;
+  try{ await chunkClearAll(); }catch(e){}
+  endChunkUI();
+  releaseWakeLock();
+  hideError();
+}
+$("chunkResumeBtn").addEventListener("click", resumeChunkWork);
+$("chunkRetryBtn").addEventListener("click", resumeChunkWork);
+$("chunkMergeBtn").addEventListener("click", mergeChunkSegments);
+$("chunkDiscardBtn").addEventListener("click", discardChunkWork);
+
+async function startChunkSession(){
+  if (chunkSession || submitting) return;
+  submitting = true;
+  hideError();
+  const plan = chunkPlan();
+  if (!plan || !sourceData || !targetData) return;
+  const segSec = plan.segSec;
+  const segments = [];
+  for (let i = 0, start = 0; start < targetData.duration - 0.01; i++, start += segSec){
+    segments.push({
+      idx: i, start: start, end: Math.min(targetData.duration, start + segSec),
+      state: "pending", jobId: null, submitTime: null, progressStart: null,
+      execSec: null, error: null, attempts: 0, inSize: null, outSize: null
+    });
+  }
+  chunkSession = {
+    id: "chunk-" + Date.now(),
+    phase: "extracting",
+    startedAt: Date.now(),
+    endpoint: $("endpointId").value.trim(),
+    enhance: $("enhanceToggle").checked,
+    manyFaces: $("manyFacesToggle").checked,
+    segSec: segSec,
+    res: Number($("chunkRes").value) || 720,
+    bitrate: Number($("chunkBitrate").value) || 2500000,
+    parallel: Math.min(3, Math.max(1, Number($("chunkParallel").value) || 2)),
+    autoCancelMinutes: autoCancelMinutes(),
+    balanceBefore: await fetchBalance(),
+    duration: targetData.duration,
+    segments: segments
+  };
+  submitting = false;
+  startChunkUI();
+  try{
+    await chunkClearAll();
+    await chunkPut({ id: "target", blob: targetData.file });
+    await chunkPut({ id: "source", blob: sourceData.blob });
+    await persistChunkSession();
+  }catch(e){
+    showError("⚠ 一時データの端末内保存に失敗しました（容量不足の可能性）。このまま処理は続けますが、再読み込みすると再開できません。\n" +
+      (e && e.message ? e.message : e));
+  }
+  await extractAllSegments();
+}
+async function resumeChunkSession(){
+  if (chunkSession){
+    if (chunkSession.phase === "submitting" && !chunkScheduling) scheduleChunkSegments();
+    return;
+  }
+  let rec = null;
+  try{ rec = await chunkGet("session"); }catch(e){}
+  if (!rec || !rec.session || !rec.session.segments) return;
+  chunkSession = rec.session;
+  // 中断していた状態を再開可能な形に直す
+  chunkSession.segments.forEach(seg => {
+    if (seg.state === "extracting") seg.state = "pending";
+  });
+  if (chunkSession.segments.every(x => x.state === "done")) chunkSession.phase = "needs-merge";
+  else if (chunkSession.segments.some(x => ["queued","running"].includes(x.state) && x.jobId))
+    chunkSession.phase = "submitting";
+  else chunkSession.phase = "paused";
+  await persistChunkSession();
+  startChunkUI();
+  if (chunkSession.phase === "submitting"){
+    setStatus(chunkPhaseText() + "（前回のジョブを確認中…）");
+    scheduleChunkSegments();
+  }else if (chunkSession.phase === "needs-merge"){
+    showError("↩ 全セグメント完了済みの長尺処理があります。「🔗 結合する」を押してください（リアルタイム結合・約" +
+      fmtTime(chunkSession.duration) + "）。");
+  }else{
+    showError("↩ 途中の長尺処理があります。「▶ 続きを再開」で再開できます（分割はリアルタイム処理です）。不要なら「破棄」してください。");
+  }
+}
+
 // ---------- 履歴 ----------
 const historyUrls = new Map();
 function revokeHistoryUrl(id){
@@ -1064,6 +1852,7 @@ async function renderHistory(){
     div.querySelector(".metaLine").textContent =
       "画質補正" + (rec.enhance ? "あり" : "なし") +
       " ／ " + (rec.manyFaces ? "全員の顔" : "1人の顔") +
+      (rec.segments ? " ／ 長尺" + rec.segments + "分割" : "") +
       " ／ " + fmtBytes(rec.size || (rec.blob ? rec.blob.size : 0)) + cost;
     const player = div.querySelector(".player");
     const viewBtn = div.querySelector(".viewBtn");
@@ -1133,6 +1922,7 @@ restoreSource();
 renderHistory();
 fetchBalance();
 resumeActiveJob();
+resumeChunkSession();
 </script>
 </body>
 </html>
