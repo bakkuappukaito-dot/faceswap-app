@@ -141,7 +141,7 @@ input[type=file]{display:none}
     <button class="btn-small" id="clearTargetBtn">対象を消す</button>
   </div>
   <div class="warnBox" id="targetWarning" role="alert"></div>
-  <p class="note">小さい動画・画像（<strong>7MB以下・動画60秒以下</strong>）はそのまま1回で送信します。それより大きい／長い動画は、<strong>最大200MB・10分まで</strong>、ブラウザ内で自動分割して順に処理し、最後に結合します（下の分割オプション参照）。通常の対象ファイルは端末内に保存されませんが、分割処理を開始すると、再読み込み後の再開用に元動画とセグメントをこの端末内（IndexedDB）に一時保存します。完了・破棄で削除されます。</p>
+  <p class="note">小さい動画・画像（<strong>7MB以下・動画60秒以下</strong>）はそのまま1回で送信します。60秒以下で容量だけ大きい動画は分割せず圧縮して1回で送信します。60秒を超える動画は、<strong>最大200MB・10分まで</strong>、ブラウザ内で自動分割して順に処理し、最後に結合します（下の分割オプション参照）。通常の対象ファイルは端末内に保存されませんが、分割処理を開始すると、再読み込み後の再開用に元動画とセグメントをこの端末内（IndexedDB）に一時保存します。完了・破棄で削除されます。</p>
 </section>
 
 <section>
@@ -393,13 +393,13 @@ function idbTx(mode, fn, storeName){
   return idbOpen().then(db => new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, mode);
     const store = tx.objectStore(storeName);
-    let result;
+    let result, hasValue = false;
     try{ result = fn(store); }catch(e){ reject(e); return; }
-    tx.oncomplete = () => resolve(result && result._value !== undefined ? result._value : result);
+    tx.oncomplete = () => resolve(hasValue ? result._value : undefined);
     tx.onerror = () => reject(tx.error || new Error("IndexedDB操作に失敗しました"));
     tx.onabort = () => reject(tx.error || new Error("IndexedDB操作が中断されました"));
     if (result && typeof result === "object" && "onsuccess" in result){
-      result.onsuccess = () => { result._value = result.result; };
+      result.onsuccess = () => { hasValue = true; result._value = result.result; };
       result.onerror = () => reject(result.error);
     }
   }));
@@ -567,9 +567,13 @@ function needsChunking(){
 }
 function chunkPlan(){
   if (!needsChunking() || !targetData.duration) return null;
+  // 60秒以下で容量だけ超えている場合は分割せず、全体を6MB未満に圧縮して1回で送る
+  // （結合の再エンコードも不要になる）
+  if (targetData.duration <= MAX_DURATION_SEC)
+    return { segSec: targetData.duration, count: 1, duration: targetData.duration, single: true };
   const segSec = Number($("chunkSegSec").value) || 30;
   const count = Math.max(1, Math.ceil(targetData.duration / segSec));
-  return { segSec: segSec, count: count, duration: targetData.duration };
+  return { segSec: segSec, count: count, duration: targetData.duration, single: false };
 }
 function targetProblems(){
   const problems = [];
@@ -599,10 +603,15 @@ function renderTargetWarning(){
   else if (needsChunking()){
     const plan = chunkPlan();
     box.style.display = "block";
-    box.textContent = "🧩 長尺モード: " + fmtBytes(targetData.file.size) + " ／ " +
-      Math.round(targetData.duration) + "秒の動画を、" + plan.segSec + "秒×" + plan.count +
-      "セグメントに分割して処理します。分割と結合はリアルタイム再生方式のため、それぞれ約" +
-      fmtTime(targetData.duration) + "かかり、タブを前面に開いたままにする必要があります。";
+    box.textContent = plan.single
+      ? "🗜 圧縮モード: " + fmtBytes(targetData.file.size) + " ／ " +
+        Math.round(targetData.duration) + "秒の動画を、分割せず全体を6MB未満に圧縮して1回で送信します。" +
+        "圧縮はリアルタイム再生方式のため約" + fmtTime(targetData.duration) +
+        "かかり、タブを前面に開いたままにする必要があります（結合処理はありません）。"
+      : "🧩 長尺モード: " + fmtBytes(targetData.file.size) + " ／ " +
+        Math.round(targetData.duration) + "秒の動画を、" + plan.segSec + "秒×" + plan.count +
+        "セグメントに分割して処理します。分割と結合はリアルタイム再生方式のため、それぞれ約" +
+        fmtTime(targetData.duration) + "かかり、タブを前面に開いたままにする必要があります。";
   }
   else { box.style.display = "none"; box.textContent = ""; }
   return problems;
@@ -700,9 +709,12 @@ function updateSubmitState(){
   if (reason){ hint.textContent = reason; return; }
   if (needsChunking()){
     const plan = chunkPlan();
-    hint.textContent = "🧩 長尺モード: " + plan.count + "セグメントに分割して送信します（各6MB未満）。" +
-      "分割・結合はそれぞれ約" + fmtTime(plan.duration) + "のリアルタイム処理です。" +
-      "課金はワーカー実行中のみで、同時送信分だけ並行して進みます。";
+    hint.textContent = plan.single
+      ? "🗜 圧縮モード: 分割せず6MB未満に圧縮して1回で送信します。圧縮は約" +
+        fmtTime(plan.duration) + "のリアルタイム処理です。課金はワーカー実行中のみです。"
+      : "🧩 長尺モード: " + plan.count + "セグメントに分割して送信します（各6MB未満）。" +
+        "分割・結合はそれぞれ約" + fmtTime(plan.duration) + "のリアルタイム処理です。" +
+        "課金はワーカー実行中のみで、同時送信分だけ並行して進みます。";
   }else{
     hint.textContent = "送信サイズ約 " +
       fmtBytes(Math.ceil((sourceData.blob.size + targetData.file.size) * 4 / 3)) +
@@ -1086,7 +1098,22 @@ async function finishJob(data){
 // セグメントごとに faceswap ジョブを送って、結果をリアルタイム結合する。
 // 元動画・セグメント・結果は IndexedDB (chunk ストア) に一時保存し、
 // 再読み込み後も再開できる（分割・結合の再開は再生を伴うためボタン操作が必要）。
-let chunkSession = null; // {id, phase, startedAt, endpoint, enhance, manyFaces, segSec, res, bitrate, parallel, autoCancelMinutes, balanceBefore, duration, segments:[{idx,start,end,state,jobId,submitTime,progressStart,execSec,error,attempts,inSize,outSize}]}
+let chunkSession = null; // {id, phase, startedAt, endpoint, enhance, manyFaces, segSec, res, bitrate, parallel, autoCancelMinutes, balanceBefore, duration, segments:[...]}
+// IndexedDBへの一時保存が失敗しても（容量不足・File保存不可の端末等）
+// 同一セッション内では処理を続けられるよう、Blobをメモリにも保持する。
+// 再読み込み後の再開はIndexedDBに保存できた分だけ可能。
+const chunkMemory = new Map(); // id -> {blob, ext?, mime?}
+async function chunkStoreBlob(id, blob, extra){
+  const rec = Object.assign({ id: id, blob: blob }, extra || {});
+  chunkMemory.set(id, rec);
+  try{ await chunkPut(rec); return true; }catch(e){ return false; }
+}
+async function chunkLoadBlob(id){
+  if (chunkMemory.has(id)) return chunkMemory.get(id);
+  const rec = await chunkGet(id).catch(() => null);
+  if (rec && rec.blob) chunkMemory.set(id, rec);
+  return rec && rec.blob ? rec : null;
+}
 let chunkCancelRequested = false;
 let chunkExtracting = false, chunkMerging = false, chunkScheduling = false;
 let chunkTickTimer = null, chunkAudioCtx = null;
@@ -1305,7 +1332,7 @@ async function extractAllSegments(){
   acquireWakeLock();
   let url = null;
   try{
-    const targetRec = await chunkGet("target");
+    const targetRec = await chunkLoadBlob("target");
     if (!targetRec || !targetRec.blob)
       throw new Error("元動画が端末内に見つかりません。対象を選び直して最初から実行してください（破棄してから）。");
     url = URL.createObjectURL(targetRec.blob);
@@ -1335,7 +1362,7 @@ async function extractAllSegments(){
       if (blob.size > MAX_SEGMENT_BYTES)
         throw new Error("セグメント#" + (seg.idx + 1) + "が6MBを超えました（" + fmtBytes(blob.size) +
           "）。分割を20秒・ビットレートを下げて最初から実行してください。");
-      await chunkPut({ id: "seg-in-" + seg.idx, blob: blob });
+      await chunkStoreBlob("seg-in-" + seg.idx, blob);
       seg.inSize = blob.size;
       seg.state = "ready";
       renderChunkList(); await persistChunkSession();
@@ -1366,7 +1393,7 @@ async function extractAllSegments(){
   if (chunkSession && chunkSession.phase === "submitting") scheduleChunkSegments();
 }
 async function chunkSourceBase64(){
-  const rec = await chunkGet("source");
+  const rec = await chunkLoadBlob("source");
   if (rec && rec.blob) return blobToBase64(rec.blob);
   if (sourceData) return sourceData.base64;
   await restoreSource();
@@ -1377,7 +1404,7 @@ async function runSegmentJob(seg){
   seg.attempts = (seg.attempts || 0) + 1;
   seg.error = null;
   try{
-    const inRec = await chunkGet("seg-in-" + seg.idx);
+    const inRec = await chunkLoadBlob("seg-in-" + seg.idx);
     if (!inRec || !inRec.blob) throw new Error("分割済みセグメントが見つかりません。");
     const input = {
       mode: "faceswap",
@@ -1446,7 +1473,7 @@ async function pollSegmentJob(seg){
         const extracted = extractResult(r.data, "video");
         if (!extracted) throw new Error("結果データが見つかりませんでした。");
         const blob = base64ToBlob(extracted.b64, extracted.mime);
-        await chunkPut({ id: "seg-out-" + seg.idx, blob: blob, ext: extracted.ext, mime: extracted.mime });
+        await chunkStoreBlob("seg-out-" + seg.idx, blob, { ext: extracted.ext, mime: extracted.mime });
         seg.outSize = blob.size;
         seg.execSec = r.data.executionTime ? r.data.executionTime / 1000 : seg.execSec;
         seg.state = "done"; seg.error = null;
@@ -1502,9 +1529,13 @@ async function scheduleChunkSegments(){
       renderChunkList();
       fetchBalance();
       if (chunkSession.phase === "needs-merge"){
-        beep();
-        showError("✅ 全セグメントの顔交換が完了しました。「🔗 結合する」を押すと、リアルタイム結合（約" +
-          fmtTime(chunkSession.duration) + "）を開始します。タブを前面に開いたままにしてください。");
+        if (chunkSession.segments.length === 1){
+          mergeChunkSegments(); // 圧縮モードは結合不要なのでそのまま結果を確定
+        }else{
+          beep();
+          showError("✅ 全セグメントの顔交換が完了しました。「🔗 結合する」を押すと、リアルタイム結合（約" +
+            fmtTime(chunkSession.duration) + "）を開始します。タブを前面に開いたままにしてください。");
+        }
       }
     }
   }
@@ -1516,7 +1547,7 @@ async function retryChunkSegment(idx){
   hideError();
   if (seg.state === "failed" || seg.state === "cancelled"){
     // 分割済みデータがあれば送信から、なければ分割から
-    const inRec = await chunkGet("seg-in-" + idx).catch(() => null);
+    const inRec = await chunkLoadBlob("seg-in-" + idx);
     seg.state = inRec && inRec.blob ? "ready" : "pending";
     seg.error = null; seg.jobId = null;
     await persistChunkSession(); renderChunkList();
@@ -1550,10 +1581,18 @@ async function mergeChunkSegments(){
   acquireWakeLock();
   const urls = [];
   try{
+    if (chunkSession.segments.length === 1){
+      // 圧縮モード（1セグメント）: 結合不要、結果をそのまま確定する
+      const onlyRec = await chunkLoadBlob("seg-out-0");
+      if (!onlyRec || !onlyRec.blob) throw new Error("結果が見つかりません。");
+      await finishChunkResult(onlyRec.blob, onlyRec.ext || "mp4",
+        onlyRec.mime || onlyRec.blob.type || "video/mp4");
+      return;
+    }
     const mime = pickRecorderMime();
     if (mime === null) throw new Error("このブラウザはMediaRecorderに未対応のため結合できません。");
     // 先頭セグメントでキャンバス寸法を決める
-    const firstRec = await chunkGet("seg-out-0");
+    const firstRec = await chunkLoadBlob("seg-out-0");
     if (!firstRec || !firstRec.blob) throw new Error("セグメント#1の結果が見つかりません。");
     const firstUrl = URL.createObjectURL(firstRec.blob); urls.push(firstUrl);
     const probe = await loadVideoMeta(firstUrl);
@@ -1580,7 +1619,7 @@ async function mergeChunkSegments(){
     let elapsedBefore = 0;
     for (const seg of chunkSession.segments){
       if (chunkCancelRequested) break;
-      const outRec = seg.idx === 0 ? firstRec : await chunkGet("seg-out-" + seg.idx);
+      const outRec = seg.idx === 0 ? firstRec : await chunkLoadBlob("seg-out-" + seg.idx);
       if (!outRec || !outRec.blob) throw new Error("セグメント#" + (seg.idx + 1) + "の結果が見つかりません。");
       const url = seg.idx === 0 ? firstUrl : URL.createObjectURL(outRec.blob);
       if (seg.idx !== 0) urls.push(url);
@@ -1625,6 +1664,23 @@ async function mergeChunkSegments(){
     const ext = type === "video/mp4" ? "mp4" : "webm";
     const blob = new Blob(chunks, { type: type });
     if (!blob.size) throw new Error("結合結果が空でした。");
+    await finishChunkResult(blob, ext, type);
+  }catch(e){
+    if (chunkSession){
+      chunkSession.phase = chunkSession.segments.every(x => x.state === "done") ? "needs-merge" : "paused";
+      await persistChunkSession();
+      renderChunkList();
+    }
+    if (!e || e.message !== "__chunk_cancelled__")
+      showError("結合に失敗しました。セグメント結果は保持されているので、「結合する」で再試行できます。\n" +
+        (e && e.message ? e.message : e));
+  }finally{
+    chunkMerging = false;
+    urls.forEach(u => URL.revokeObjectURL(u));
+    if (chunkSession) renderChunkList();
+  }
+}
+async function finishChunkResult(blob, ext, type){
     const balanceAfter = await fetchBalance();
     let costUSD = null;
     const execTotal = chunkSession.segments.reduce((a, x) => a + (x.execSec || 0), 0);
@@ -1650,32 +1706,21 @@ async function mergeChunkSegments(){
     }catch(e){
       savedNote = "⚠ 履歴に保存できませんでした。今すぐダウンロードしてください";
     }
-    const info = "動画（長尺・" + chunkSession.segments.length + "セグメント結合） ／ " + fmtBytes(blob.size) +
+    const info = (chunkSession.segments.length === 1
+      ? "動画（圧縮して送信）"
+      : "動画（長尺・" + chunkSession.segments.length + "セグメント結合）") + " ／ " + fmtBytes(blob.size) +
       (costUSD !== null ? " ／ コスト約 " + fmtMoney(costUSD) : "") +
       (balanceAfter !== null ? " ／ 残高 " + fmtJPY(balanceAfter) + "（" + fmtUSD(balanceAfter) + "）" : "") +
       " ／ " + savedNote;
     // 一時データを掃除してから結果表示
     chunkSession = null;
+    chunkMemory.clear();
     try{ await chunkClearAll(); }catch(e){}
     endChunkUI();
     releaseWakeLock();
     showResult(blob, "video", ext, info);
     beep();
     renderHistory();
-  }catch(e){
-    if (chunkSession){
-      chunkSession.phase = chunkSession.segments.every(x => x.state === "done") ? "needs-merge" : "paused";
-      await persistChunkSession();
-      renderChunkList();
-    }
-    if (!e || e.message !== "__chunk_cancelled__")
-      showError("結合に失敗しました。セグメント結果は保持されているので、「結合する」で再試行できます。\n" +
-        (e && e.message ? e.message : e));
-  }finally{
-    chunkMerging = false;
-    urls.forEach(u => URL.revokeObjectURL(u));
-    if (chunkSession) renderChunkList();
-  }
 }
 async function cancelChunkWork(){
   if (!chunkSession) return;
@@ -1699,6 +1744,7 @@ async function discardChunkWork(){
   if (!confirm("長尺処理の一時データ（元動画・セグメント・途中結果）を全部削除しますか？")) return;
   chunkCancelRequested = true;
   chunkSession = null;
+  chunkMemory.clear();
   try{ await chunkClearAll(); }catch(e){}
   endChunkUI();
   releaseWakeLock();
@@ -1714,7 +1760,7 @@ async function startChunkSession(){
   submitting = true;
   hideError();
   const plan = chunkPlan();
-  if (!plan || !sourceData || !targetData) return;
+  if (!plan || !sourceData || !targetData){ submitting = false; updateSubmitState(); return; }
   const segSec = plan.segSec;
   const segments = [];
   for (let i = 0, start = 0; start < targetData.duration - 0.01; i++, start += segSec){
@@ -1742,14 +1788,24 @@ async function startChunkSession(){
   };
   submitting = false;
   startChunkUI();
+  // 元動画は先にメモリへ保持する（IndexedDB保存に失敗しても分割を続けられる）。
+  // Fileオブジェクトは端末によってIndexedDBに保存できないことがあるためBlob化する。
+  chunkMemory.clear();
+  const targetBlob = targetData.file.slice(0, targetData.file.size, targetData.file.type || "video/mp4");
+  chunkMemory.set("target", { id: "target", blob: targetBlob });
+  chunkMemory.set("source", { id: "source", blob: sourceData.blob });
+  let persisted = true;
   try{
     await chunkClearAll();
-    await chunkPut({ id: "target", blob: targetData.file });
-    await chunkPut({ id: "source", blob: sourceData.blob });
+    if (!await chunkStoreBlob("target", targetBlob)) persisted = false;
+    if (!await chunkStoreBlob("source", sourceData.blob)) persisted = false;
     await persistChunkSession();
-  }catch(e){
-    showError("⚠ 一時データの端末内保存に失敗しました（容量不足の可能性）。このまま処理は続けますが、再読み込みすると再開できません。\n" +
-      (e && e.message ? e.message : e));
+    // 保存できたか読み戻して確認する
+    const check = await chunkGet("target").catch(() => null);
+    if (!check || !check.blob) persisted = false;
+  }catch(e){ persisted = false; }
+  if (!persisted){
+    showError("⚠ 一時データの端末内保存に失敗しました（容量不足の可能性）。このまま処理は続けますが、再読み込みすると再開できません。");
   }
   await extractAllSegments();
 }
