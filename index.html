@@ -72,6 +72,11 @@ input[type=file]{display:none}
 .videoItem .player video,.videoItem .player img{width:100%;border-radius:10px;background:#000}
 .videoItem .actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .videoItem .actions button{flex:1;min-width:70px}
+.videoItem.favorite{border-color:#8a6a1f}
+.favBtn{flex:0 0 auto;width:44px;height:44px;padding:0;border-radius:99px;font-size:22px;line-height:1;color:var(--muted);background:transparent;border-color:transparent}
+.favBtn.on{color:var(--warn)}
+.historyTools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 8px}
+.historyTools .switch{padding:4px 0}
 .segItem{display:flex;gap:8px;align-items:center;border:1px solid var(--border);border-radius:10px;padding:8px;margin-bottom:6px;background:var(--card2);font-size:13px}
 .segItem .grow{flex:1;min-width:0}
 .segItem .err{color:#ffb3c0;word-break:break-all}
@@ -225,9 +230,12 @@ input[type=file]{display:none}
   <h2>履歴（この端末内のみ）</h2>
   <p class="note" id="historyStorageInfo">保存済み: —</p>
   <p class="note" id="historyStatus"></p>
+  <div class="historyTools">
+    <label class="switch"><input type="checkbox" id="historyFavOnly"><span>⭐ お気に入りのみ表示 <span class="sub" id="historyFavCount"></span></span></label>
+  </div>
   <div id="historyList"></div>
   <button class="btn-small btn-danger" id="historyClear">履歴を全部消す</button>
-  <p class="note">結果本体はIndexedDBに保存され、サーバーやクラウドには送られません。ブラウザのサイトデータを消すと履歴も消えます。</p>
+  <p class="note">各結果の☆ボタンでお気に入りにできます。お気に入りは「履歴を全部消す」では消えません（個別の「削除」では消えます）。結果本体はIndexedDBに保存され、サーバーやクラウドには送られません。ブラウザのサイトデータを消すと履歴も消えます。</p>
 </section>
 
 </main>
@@ -415,6 +423,7 @@ function idbTx(mode, fn, storeName){
   }));
 }
 const histAdd = rec => idbTx("readwrite", s => s.add(rec), IDB_HISTORY);
+const histPut = rec => idbTx("readwrite", s => s.put(rec), IDB_HISTORY);
 const histGetAll = () => idbTx("readonly", s => s.getAll(), IDB_HISTORY);
 const histDelete = id => idbTx("readwrite", s => s.delete(id), IDB_HISTORY);
 const histClear = () => idbTx("readwrite", s => s.clear(), IDB_HISTORY);
@@ -1954,6 +1963,12 @@ async function resumeChunkSession(){
 
 // ---------- 履歴 ----------
 const historyUrls = new Map();
+const historyFavOnlyEl = $("historyFavOnly");
+historyFavOnlyEl.checked = !!LS.get("historyFavOnly", false);
+historyFavOnlyEl.addEventListener("change", () => {
+  LS.set("historyFavOnly", historyFavOnlyEl.checked);
+  renderHistory();
+});
 function revokeHistoryUrl(id){
   const url = historyUrls.get(id);
   if (url){ URL.revokeObjectURL(url); historyUrls.delete(id); }
@@ -1989,20 +2004,29 @@ async function renderHistory(){
   records = (records || []).sort((a, b) => String(b.date).localeCompare(String(a.date)));
   const total = records.reduce((sum, r) => sum + (r.size || (r.blob ? r.blob.size : 0)), 0);
   updateStorageInfo(records.length, total);
+  const favCount = records.filter(r => r.favorite).length;
+  $("historyFavCount").textContent = favCount ? "（" + favCount + "件）" : "";
+  $("historyClear").textContent = favCount ? "お気に入り以外を全部消す" : "履歴を全部消す";
+  const favOnly = historyFavOnlyEl.checked;
+  const visible = favOnly ? records.filter(r => r.favorite) : records;
   wrap.innerHTML = "";
-  if (!records.length){
+  if (!visible.length){
     const p = document.createElement("p");
     p.className = "note";
-    p.textContent = "過去の結果はまだありません。顔交換すると自動でここに保存されます。";
+    p.textContent = !records.length
+      ? "過去の結果はまだありません。顔交換すると自動でここに保存されます。"
+      : "お気に入りはまだありません。各結果の☆ボタンでお気に入りにできます。";
     wrap.appendChild(p);
     return;
   }
-  records.forEach(rec => {
-    const div = document.createElement("div"); div.className = "videoItem";
+  visible.forEach(rec => {
+    const div = document.createElement("div");
+    div.className = "videoItem" + (rec.favorite ? " favorite" : "");
     div.innerHTML =
       '<div class="head">' +
         (rec.thumb ? '<img class="thumb" alt="">' : '<div class="noThumb">' + (rec.type === "video" ? "🎬" : "🖼") + "</div>") +
         '<div class="info"><div class="t"></div><div class="s metaLine"></div></div>' +
+        '<button class="favBtn" type="button"></button>' +
         '<span aria-hidden="true">▶</span>' +
       "</div>" +
       '<div class="player"></div>' +
@@ -2062,8 +2086,44 @@ async function renderHistory(){
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
     });
+    const favBtn = div.querySelector(".favBtn");
+    function paintFav(){
+      favBtn.textContent = rec.favorite ? "★" : "☆";
+      favBtn.classList.toggle("on", !!rec.favorite);
+      favBtn.setAttribute("aria-pressed", rec.favorite ? "true" : "false");
+      favBtn.setAttribute("aria-label", rec.favorite ? "お気に入りを外す" : "お気に入りにする");
+      favBtn.title = rec.favorite ? "お気に入りを外す" : "お気に入りにする";
+      div.classList.toggle("favorite", !!rec.favorite);
+    }
+    paintFav();
+    favBtn.addEventListener("click", async ev => {
+      ev.stopPropagation();
+      const next = !rec.favorite;
+      favBtn.disabled = true;
+      try{
+        rec.favorite = next;
+        await histPut(rec);
+        paintFav();
+        // フィルタ表示中にお気に入りを外したら一覧から消す（件数表示も更新）
+        if (historyFavOnlyEl.checked && !next) renderHistory();
+        else {
+          // 件数・全消しボタン表示だけ最新化するため再描画はせず、次回描画に任せる
+          const favs = document.querySelectorAll("#historyList .videoItem.favorite").length;
+          $("historyFavCount").textContent = favs ? "（" + favs + "件）" : "";
+          $("historyClear").textContent = favs ? "お気に入り以外を全部消す" : "履歴を全部消す";
+        }
+      }catch(e){
+        rec.favorite = !next;
+        paintFav();
+        alert("お気に入りの保存に失敗しました: " + (e && e.message ? e.message : e));
+      }finally{
+        favBtn.disabled = false;
+      }
+    });
     div.querySelector(".delBtn").addEventListener("click", async () => {
-      if (!confirm("この結果を履歴から削除しますか？（元に戻せません）")) return;
+      if (!confirm(rec.favorite
+        ? "⭐ お気に入りの結果です。履歴から削除しますか？（元に戻せません）"
+        : "この結果を履歴から削除しますか？（元に戻せません）")) return;
       revokeHistoryUrl(rec.id);
       try{ await histDelete(rec.id); }
       catch(e){ alert("削除に失敗しました: " + (e && e.message ? e.message : e)); }
@@ -2073,11 +2133,35 @@ async function renderHistory(){
   });
 }
 $("historyClear").addEventListener("click", async () => {
-  if (!confirm("履歴を全部消しますか？（元に戻せません。必要な結果は先にダウンロードしてください）")) return;
-  [...historyUrls.keys()].forEach(revokeHistoryUrl);
+  let records;
+  try{ records = (await histGetAll()) || []; }
+  catch(e){
+    $("historyStatus").textContent = "⚠ 履歴の削除に失敗しました: " + (e && e.message ? e.message : e);
+    return;
+  }
+  const favorites = records.filter(r => r.favorite);
+  const targets = records.filter(r => !r.favorite);
+  if (!targets.length){
+    $("historyStatus").textContent = favorites.length
+      ? "お気に入り" + favorites.length + "件だけが残っています（全消しでは消えません。消す場合は個別に削除してください）。"
+      : "消す履歴がありません。";
+    return;
+  }
+  const msg = favorites.length
+    ? "お気に入り" + favorites.length + "件を残して、それ以外の履歴" + targets.length +
+      "件を全部消しますか？（元に戻せません。必要な結果は先にダウンロードしてください）"
+    : "履歴を全部消しますか？（元に戻せません。必要な結果は先にダウンロードしてください）";
+  if (!confirm(msg)) return;
+  targets.forEach(r => revokeHistoryUrl(r.id));
   try{
-    await histClear();
-    $("historyStatus").textContent = "履歴を全部消しました。";
+    if (favorites.length){
+      for (const r of targets) await histDelete(r.id);
+    }else{
+      await histClear();
+    }
+    $("historyStatus").textContent = favorites.length
+      ? "お気に入り以外の履歴" + targets.length + "件を消しました（⭐お気に入り" + favorites.length + "件は残しました）。"
+      : "履歴を全部消しました。";
   }catch(e){
     $("historyStatus").textContent = "⚠ 履歴の削除に失敗しました: " + (e && e.message ? e.message : e);
   }
