@@ -89,6 +89,7 @@ gh api --method POST "repos/{owner}/faceswap-app/pages" -f "source[branch]=main"
 ```
 
 - 対象が画像のときは `target_video_base64` の代わりに `target_image_base64` を送ります（どちらか一方だけ）
+- `quality`: `high`（既定・HyperSwap 256＋512pxブースト）/ `standard`（inswapper 128）
 - `enhance`: 画質補正（既定オン）、`many_faces`: 全員の顔を交換（既定オフ＝一番大きい顔だけ）
 
 期待する出力（`output`）:

@@ -151,6 +151,11 @@ input[type=file]{display:none}
 
 <section>
   <h2>3. オプション</h2>
+  <label for="qualitySelect">交換モデル（画質）</label>
+  <select id="qualitySelect">
+    <option value="high" selected>高画質（HyperSwap 256＋512pxブースト・おすすめ、少し重い）</option>
+    <option value="standard">標準（inswapper 128・速い）</option>
+  </select>
   <label class="switch"><input type="checkbox" id="enhanceToggle" checked>
     <span>画質補正（enhance）<span class="sub">交換後の顔を高解像度化・補正します。少し時間がかかります</span></span></label>
   <label class="switch"><input type="checkbox" id="manyFacesToggle">
@@ -304,7 +309,7 @@ function fmtTime(sec){
 }
 
 // ---------- 設定の保存・復元 ----------
-const SETTING_IDS = ["apiKey","endpointId","autoCancelMin","jpyRate","enhanceToggle","manyFacesToggle","chunkSegSec","chunkRes","chunkBitrate","chunkParallel"];
+const SETTING_IDS = ["apiKey","endpointId","autoCancelMin","jpyRate","qualitySelect","enhanceToggle","manyFacesToggle","chunkSegSec","chunkRes","chunkBitrate","chunkParallel"];
 function saveSettings(){
   const s = {};
   SETTING_IDS.forEach(id => { const el = $(id); s[id] = el.type === "checkbox" ? el.checked : el.value; });
@@ -881,7 +886,8 @@ $("submitBtn").addEventListener("click", async () => {
     const input = Object.assign({
       mode: "faceswap",
       enhance: $("enhanceToggle").checked,
-      many_faces: $("manyFacesToggle").checked
+      many_faces: $("manyFacesToggle").checked,
+      quality: $("qualitySelect").value
     }, sourcePayloadFields());
     const targetBase64 = await blobToBase64(targetData.file);
     if (targetData.type === "video") input.target_video_base64 = targetBase64;
@@ -903,6 +909,7 @@ $("submitBtn").addEventListener("click", async () => {
       targetType: targetData.type,
       enhance: input.enhance,
       manyFaces: input.many_faces,
+      quality: input.quality,
       balanceBefore: balanceBefore
     };
     deadlineCheckDone = true;
@@ -1152,6 +1159,7 @@ async function finishJob(data){
       size: blob.size,
       enhance: !!job.enhance,
       manyFaces: !!job.manyFaces,
+      quality: job.quality || "high",
       execSec: execSec,
       costUSD: costUSD,
       costJPY: costUSD === null ? null : costUSD * jpyRate(),
@@ -1507,6 +1515,7 @@ async function runSegmentJob(seg){
       target_video_base64: await blobToBase64(inRec.blob),
       enhance: chunkSession.enhance,
       many_faces: chunkSession.manyFaces,
+      quality: chunkSession.quality || "high",
       // 応答サイズ上限対策: セグメント結果も約5.5MB以下に収める
       max_output_bitrate_kbps: Math.max(400, Math.min(3000,
         Math.floor((5.5 * 1024 * 1024 * 8) / Math.max(1, seg.end - seg.start) / 1000) - 128))
@@ -1794,6 +1803,7 @@ async function finishChunkResult(blob, ext, type){
       jobId: chunkSession.id,
       type: "video", ext: ext, mime: type, blob: blob, size: blob.size,
       enhance: !!chunkSession.enhance, manyFaces: !!chunkSession.manyFaces,
+      quality: chunkSession.quality || "high",
       execSec: execTotal || null, costUSD: costUSD,
       costJPY: costUSD === null ? null : costUSD * jpyRate(),
       thumb: thumb, segments: chunkSession.segments.length
@@ -1876,6 +1886,7 @@ async function startChunkSession(){
     endpoint: $("endpointId").value.trim(),
     enhance: $("enhanceToggle").checked,
     manyFaces: $("manyFacesToggle").checked,
+    quality: $("qualitySelect").value,
     segSec: segSec,
     res: Number($("chunkRes").value) || 720,
     bitrate: Number($("chunkBitrate").value) || 2500000,
@@ -2008,7 +2019,8 @@ async function renderHistory(){
         (rec.costUSD !== null && rec.costUSD !== undefined ? "（" + fmtUSD(rec.costUSD) + "）" : "")
       : "";
     div.querySelector(".metaLine").textContent =
-      "画質補正" + (rec.enhance ? "あり" : "なし") +
+      (rec.quality === "standard" ? "標準モデル" : "高画質モデル") +
+      " ／ 画質補正" + (rec.enhance ? "あり" : "なし") +
       " ／ " + (rec.manyFaces ? "全員の顔" : "1人の顔") +
       (rec.segments ? " ／ 長尺" + rec.segments + "分割" : "") +
       " ／ " + fmtBytes(rec.size || (rec.blob ? rec.blob.size : 0)) + cost;
