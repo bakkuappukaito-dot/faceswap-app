@@ -79,6 +79,11 @@ input[type=file]{display:none}
 .badge.done{color:var(--ok);border-color:var(--ok)}
 .badge.failed{color:var(--err);border-color:var(--err)}
 .badge.busy{color:var(--warn);border-color:var(--warn)}
+#sourceGrid{display:none;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:8px;margin-top:10px}
+.srcItem{position:relative}
+.srcItem img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;background:#000;display:block}
+.srcItem .rm{position:absolute;top:4px;right:4px;width:26px;height:26px;padding:0;border-radius:99px;background:rgba(0,0,0,.65);color:#fff;font-size:15px;line-height:1}
+.srcItem .idx{position:absolute;left:4px;bottom:4px;background:rgba(0,0,0,.65);color:#fff;border-radius:99px;padding:0 7px;font-size:11px}
 </style>
 </head>
 <body>
@@ -119,15 +124,15 @@ input[type=file]{display:none}
 </section>
 
 <section>
-  <h2>1. 元の顔（ソース画像）</h2>
-  <label class="uploadBtn" for="sourceInput" id="sourceUploadLabel">📷 顔写真を選ぶ（カメラ / ギャラリー）</label>
-  <input type="file" id="sourceInput" accept="image/*">
+  <h2>1. 元の顔（ソース画像・最大10枚）</h2>
+  <label class="uploadBtn" for="sourceInput" id="sourceUploadLabel">📷 顔写真を選ぶ（最大10枚・複数選択OK）</label>
+  <input type="file" id="sourceInput" accept="image/*" multiple>
+  <div id="sourceGrid"></div>
   <div class="previewWrap" id="sourcePreviewWrap">
-    <img id="sourcePreview" alt="元の顔のプレビュー">
     <p class="note" id="sourceInfo"></p>
-    <button class="btn-small btn-danger" id="clearSourceBtn">顔写真を消す</button>
+    <button class="btn-small btn-danger" id="clearSourceBtn">顔写真を全部消す</button>
   </div>
-  <p class="note"><strong>正面を向いた、はっきり写った顔</strong>が一番きれいに交換できます。横顔・サングラス・顔が小さい／ぼやけた写真は失敗しやすくなります。選んだ画像は長辺1024pxに縮小してこの端末内（IndexedDB）にだけ保存され、再読み込み後も復元されます。「顔写真を消す」で端末内保存からも削除されます。</p>
+  <p class="note"><strong>同じ人の顔写真を複数枚（最大10枚）選ぶと、顔の特徴を平均してより正確・安定した交換になります。</strong>角度や表情の違う写真を混ぜるのがおすすめです（別人の写真を混ぜないでください）。1枚だけでも従来どおり使えます。追加で選ぶと今の写真に足されます。×ボタンで1枚ずつ消せます。<strong>正面を向いた、はっきり写った顔</strong>が一番きれいに交換できます。横顔・サングラス・顔が小さい／ぼやけた写真は失敗しやすくなります。選んだ画像は各長辺1024pxに縮小してこの端末内（IndexedDB）にだけ保存され、再読み込み後も復元されます。「顔写真を全部消す」で端末内保存からも削除されます。</p>
 </section>
 
 <section>
@@ -451,10 +456,23 @@ function beep(){
   try{ if (navigator.vibrate) navigator.vibrate([120, 60, 120]); }catch(e){}
 }
 
-// ---------- 元の顔（ソース画像） ----------
-let sourceData = null; // {blob, base64, w, h, thumb}
+// ---------- 元の顔（ソース画像・最大10枚） ----------
+// 複数枚選ぶとワーカー側で顔の特徴（ArcFace埋め込み）を平均して使う。
+// sourceData は互換のため1枚目を指す（null = 未選択）。
+const MAX_SOURCE_PHOTOS = 10;
+let sourceList = []; // [{id, blob, base64, w, h, thumb, url}]
+let sourceData = null;
 let sourceVersion = 0; // 復元処理と手動選択の競合防止
-let sourcePreviewUrl = null;
+let sourceSeq = 0;
+function sourceTotalBytes(){ return sourceList.reduce((a, s) => a + s.blob.size, 0); }
+// 送信フィールド: 1枚なら従来形式のみ。複数枚なら配列形式に加え、
+// 未更新ワーカーでも1枚目で動くよう従来形式も併送する（新ワーカーは配列優先）
+function sourcePayloadFields(){
+  if (sourceList.length > 1)
+    return { source_images_base64: sourceList.map(s => s.base64),
+             source_image_base64: sourceList[0].base64 };
+  return { source_image_base64: sourceList[0].base64 };
+}
 
 function loadImageElement(url){
   return new Promise((resolve, reject) => {
@@ -473,50 +491,114 @@ function makeThumb(sourceEl, w, h){
     return tc.toDataURL("image/jpeg", 0.7);
   }catch(e){ return null; }
 }
-async function setSourceFromBlob(blob, w, h, thumb, restored){
-  sourceData = { blob: blob, base64: await blobToBase64(blob), w: w, h: h, thumb: thumb || null };
-  if (sourcePreviewUrl) URL.revokeObjectURL(sourcePreviewUrl);
-  sourcePreviewUrl = URL.createObjectURL(blob);
-  $("sourcePreview").src = sourcePreviewUrl;
-  $("sourcePreviewWrap").style.display = "block";
-  $("sourceUploadLabel").textContent = "📷 顔写真を変更する";
-  $("sourceInfo").textContent = w + "×" + h + " ／ 送信サイズ約 " + fmtBytes(blob.size) +
-    (restored ? "（この端末内から復元済み）" : "（長辺1024に縮小済み・この端末内に保存済み）");
+function renderSourceList(restored){
+  sourceData = sourceList[0] || null;
+  const grid = $("sourceGrid");
+  grid.innerHTML = "";
+  grid.style.display = sourceList.length ? "grid" : "none";
+  sourceList.forEach((s, i) => {
+    const div = document.createElement("div");
+    div.className = "srcItem";
+    const img = document.createElement("img");
+    img.src = s.url; img.alt = "顔写真" + (i + 1);
+    const idx = document.createElement("span");
+    idx.className = "idx"; idx.textContent = (i + 1) + "/" + sourceList.length;
+    const rm = document.createElement("button");
+    rm.className = "rm"; rm.type = "button"; rm.textContent = "×";
+    rm.setAttribute("aria-label", "顔写真" + (i + 1) + "を消す");
+    rm.addEventListener("click", () => removeSource(s.id));
+    div.appendChild(img); div.appendChild(idx); div.appendChild(rm);
+    grid.appendChild(div);
+  });
+  $("sourcePreviewWrap").style.display = sourceList.length ? "block" : "none";
+  $("sourceUploadLabel").textContent = sourceList.length >= MAX_SOURCE_PHOTOS
+    ? "📷 上限" + MAX_SOURCE_PHOTOS + "枚です（×で消すと追加できます）"
+    : sourceList.length
+      ? "📷 顔写真を追加する（今" + sourceList.length + "枚／最大" + MAX_SOURCE_PHOTOS + "枚）"
+      : "📷 顔写真を選ぶ（最大10枚・複数選択OK）";
+  $("sourceInfo").textContent = sourceList.length
+    ? sourceList.length + "枚 ／ 送信サイズ合計約 " + fmtBytes(sourceTotalBytes()) +
+      (sourceList.length > 1 ? "（特徴を平均して使います）" : "") +
+      (restored ? "（この端末内から復元済み）" : "（各長辺1024に縮小済み・この端末内に保存済み）")
+    : "";
   updateSubmitState();
 }
+async function addSourceBlob(blob, w, h, thumb){
+  const item = { id: ++sourceSeq, blob: blob, base64: await blobToBase64(blob),
+                 w: w, h: h, thumb: thumb || null, url: URL.createObjectURL(blob) };
+  sourceList.push(item);
+  return item;
+}
+function removeSource(id){
+  const i = sourceList.findIndex(s => s.id === id);
+  if (i < 0) return;
+  URL.revokeObjectURL(sourceList[i].url);
+  sourceList.splice(i, 1);
+  sourceVersion++;
+  renderSourceList(false);
+  persistSources();
+}
 $("sourceInput").addEventListener("change", async e => {
-  const file = e.target.files[0]; if (!file) return;
+  const files = Array.from(e.target.files || []);
+  e.target.value = "";
+  if (!files.length) return;
   hideError();
-  const version = ++sourceVersion;
-  const url = URL.createObjectURL(file);
-  try{
-    const img = await loadImageElement(url);
-    const scale = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
-    const w = Math.max(1, Math.round(img.naturalWidth * scale));
-    const h = Math.max(1, Math.round(img.naturalHeight * scale));
-    const c = document.createElement("canvas"); c.width = w; c.height = h;
-    c.getContext("2d").drawImage(img, 0, 0, w, h);
-    const dataUrl = c.toDataURL("image/jpeg", 0.92);
-    const blob = dataUrlToBlob(dataUrl);
-    const thumb = makeThumb(c, w, h);
-    if (version !== sourceVersion) return;
-    await setSourceFromBlob(blob, w, h, thumb, false);
-    persistSource(blob, dataUrl, w, h, thumb);
-  }catch(err){
-    showError("顔写真の読み込みに失敗しました。\n" + (err && err.message ? err.message : err));
-  }finally{
-    URL.revokeObjectURL(url);
-    e.target.value = "";
+  const room = MAX_SOURCE_PHOTOS - sourceList.length;
+  if (room <= 0){
+    showError("顔写真は最大" + MAX_SOURCE_PHOTOS + "枚までです。×ボタンで消してから追加してください。");
+    return;
   }
+  const version = ++sourceVersion;
+  const picked = files.slice(0, room);
+  let added = 0;
+  const failures = [];
+  for (const file of picked){
+    const url = URL.createObjectURL(file);
+    try{
+      const img = await loadImageElement(url);
+      const scale = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.max(1, Math.round(img.naturalWidth * scale));
+      const h = Math.max(1, Math.round(img.naturalHeight * scale));
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      c.getContext("2d").drawImage(img, 0, 0, w, h);
+      const blob = dataUrlToBlob(c.toDataURL("image/jpeg", 0.85));
+      const thumb = makeThumb(c, w, h);
+      if (version !== sourceVersion) return;
+      await addSourceBlob(blob, w, h, thumb);
+      added++;
+    }catch(err){
+      failures.push((file.name || "画像") + ": " +
+        (err && err.message ? err.message : err));
+    }finally{
+      URL.revokeObjectURL(url);
+    }
+  }
+  if (version !== sourceVersion) return;
+  if (added){ renderSourceList(false); persistSources(); }
+  const notes = [];
+  if (files.length > room)
+    notes.push("最大" + MAX_SOURCE_PHOTOS + "枚のため、" + (files.length - room) + "枚は追加されませんでした。");
+  if (failures.length)
+    notes.push("読み込めなかった写真:\n" + failures.join("\n"));
+  if (notes.length) showError(notes.join("\n"));
 });
-async function persistSource(blob, dataUrl, w, h, thumb){
-  const rec = { id: "current", w: w, h: h, thumb: thumb, savedAt: Date.now() };
+async function persistSources(){
+  if (!sourceList.length){ deletePersistedSource(); return; }
+  const items = sourceList.map(s => ({ blob: s.blob, w: s.w, h: s.h, thumb: s.thumb }));
+  const first = sourceList[0];
+  // 旧形式フィールド（blob/w/h/thumb）も併記し、旧版アプリでも1枚目が復元できるようにする
+  const rec = { id: "current", items: items, blob: first.blob, w: first.w,
+                h: first.h, thumb: first.thumb, savedAt: Date.now() };
   try{
-    await idbTx("readwrite", s => s.put(Object.assign({ blob: blob }, rec)), IDB_SOURCE);
+    await idbTx("readwrite", s => s.put(rec), IDB_SOURCE);
     LS.remove("sourceFallback");
   }catch(e){
-    // IndexedDB不可時: 縮小済みJPEGをlocalStorageへ（容量超過時は諦める）
-    try{ LS.set("sourceFallback", Object.assign({ dataUrl: dataUrl }, rec)); }catch(e2){}
+    // IndexedDB不可時: 1枚目だけ縮小済みJPEGをlocalStorageへ（容量超過時は諦める）
+    try{
+      LS.set("sourceFallback", { dataUrl: "data:image/jpeg;base64," + first.base64,
+                                 w: first.w, h: first.h, thumb: first.thumb,
+                                 savedAt: Date.now() });
+    }catch(e2){}
   }
 }
 async function deletePersistedSource(){
@@ -527,24 +609,28 @@ async function restoreSource(){
   const versionAtStart = sourceVersion;
   let rec = null;
   try{ rec = await idbTx("readonly", s => s.get("current"), IDB_SOURCE); }catch(e){}
-  if (!rec || !rec.blob){
+  let items = null;
+  if (rec && Array.isArray(rec.items) && rec.items.length)
+    items = rec.items.filter(x => x && x.blob).slice(0, MAX_SOURCE_PHOTOS);
+  else if (rec && rec.blob)
+    items = [{ blob: rec.blob, w: rec.w, h: rec.h, thumb: rec.thumb }]; // 旧形式
+  if (!items || !items.length){
     const fb = LS.get("sourceFallback", null);
-    if (fb && fb.dataUrl) rec = Object.assign({}, fb, { blob: dataUrlToBlob(fb.dataUrl) });
+    if (fb && fb.dataUrl)
+      items = [{ blob: dataUrlToBlob(fb.dataUrl), w: fb.w, h: fb.h, thumb: fb.thumb }];
     else return;
   }
-  if (versionAtStart !== sourceVersion || sourceData) return; // 復元中に選び直されていたら上書きしない
-  await setSourceFromBlob(rec.blob, rec.w, rec.h, rec.thumb, true);
+  if (versionAtStart !== sourceVersion || sourceList.length) return; // 復元中に選び直されていたら上書きしない
+  for (const it of items) await addSourceBlob(it.blob, it.w, it.h, it.thumb);
+  if (versionAtStart !== sourceVersion) return;
+  renderSourceList(true);
 }
 $("clearSourceBtn").addEventListener("click", () => {
   sourceVersion++;
-  sourceData = null;
-  if (sourcePreviewUrl){ URL.revokeObjectURL(sourcePreviewUrl); sourcePreviewUrl = null; }
-  $("sourcePreview").removeAttribute("src");
-  $("sourcePreviewWrap").style.display = "none";
-  $("sourceUploadLabel").textContent = "📷 顔写真を選ぶ（カメラ / ギャラリー）";
-  $("sourceInfo").textContent = "";
+  sourceList.forEach(s => URL.revokeObjectURL(s.url));
+  sourceList = [];
+  renderSourceList(false);
   deletePersistedSource();
-  updateSubmitState();
 });
 
 // ---------- 対象（動画 / 画像） ----------
@@ -717,7 +803,8 @@ function updateSubmitState(){
         "課金はワーカー実行中のみで、同時送信分だけ並行して進みます。";
   }else{
     hint.textContent = "送信サイズ約 " +
-      fmtBytes(Math.ceil((sourceData.blob.size + targetData.file.size) * 4 / 3)) +
+      fmtBytes(Math.ceil((sourceTotalBytes() + targetData.file.size) * 4 / 3)) +
+      (sourceList.length > 1 ? "（顔写真" + sourceList.length + "枚の平均）" : "") +
       "（base64込み）。課金はワーカー実行中のみで、目安は1分あたり約 " + fmtJPY(60 * COST_PER_SEC) + " です。";
   }
 }
@@ -779,7 +866,7 @@ $("submitBtn").addEventListener("click", async () => {
   const problems = renderTargetWarning();
   if (!sourceData || !targetData || problems.length){ updateSubmitState(); return; }
   if (needsChunking()){ await startChunkSession(); return; }
-  const payloadBytes = Math.ceil((sourceData.blob.size + targetData.file.size) * 4 / 3);
+  const payloadBytes = Math.ceil((sourceTotalBytes() + targetData.file.size) * 4 / 3);
   if (payloadBytes > MAX_PAYLOAD_BYTES){
     showError("⛔ 送信サイズが約 " + fmtBytes(payloadBytes) + " で、RunPodの上限（約10MB）に近すぎます。対象ファイルを小さくしてから再試行してください。");
     return;
@@ -791,12 +878,11 @@ $("submitBtn").addEventListener("click", async () => {
   $("progressBar").style.width = "5%";
   try{
     const balanceBefore = await fetchBalance();
-    const input = {
+    const input = Object.assign({
       mode: "faceswap",
-      source_image_base64: sourceData.base64,
       enhance: $("enhanceToggle").checked,
       many_faces: $("manyFacesToggle").checked
-    };
+    }, sourcePayloadFields());
     const targetBase64 = await blobToBase64(targetData.file);
     if (targetData.type === "video") input.target_video_base64 = targetBase64;
     else input.target_image_base64 = targetBase64;
@@ -1392,12 +1478,22 @@ async function extractAllSegments(){
   }
   if (chunkSession && chunkSession.phase === "submitting") scheduleChunkSegments();
 }
-async function chunkSourceBase64(){
+async function chunkSourceFields(){
+  // 分割開始時に保存した顔写真（source-0..N、旧セッションは source）を優先し、
+  // 無ければ現在の選択（復元含む）を使う。1枚なら従来形式、複数枚なら配列形式。
+  const count = (chunkSession && chunkSession.sourceCount) || 0;
+  const b64s = [];
+  for (let i = 0; i < count; i++){
+    const rec = await chunkLoadBlob("source-" + i);
+    if (rec && rec.blob) b64s.push(await blobToBase64(rec.blob));
+  }
+  if (b64s.length > 1)
+    return { source_images_base64: b64s, source_image_base64: b64s[0] };
+  if (b64s.length === 1) return { source_image_base64: b64s[0] };
   const rec = await chunkLoadBlob("source");
-  if (rec && rec.blob) return blobToBase64(rec.blob);
-  if (sourceData) return sourceData.base64;
-  await restoreSource();
-  if (sourceData) return sourceData.base64;
+  if (rec && rec.blob) return { source_image_base64: await blobToBase64(rec.blob) };
+  if (!sourceList.length) await restoreSource();
+  if (sourceList.length) return sourcePayloadFields();
   throw new Error("元の顔が見つかりません。顔写真を選び直してください。");
 }
 async function runSegmentJob(seg){
@@ -1406,16 +1502,19 @@ async function runSegmentJob(seg){
   try{
     const inRec = await chunkLoadBlob("seg-in-" + seg.idx);
     if (!inRec || !inRec.blob) throw new Error("分割済みセグメントが見つかりません。");
-    const input = {
+    const input = Object.assign({
       mode: "faceswap",
-      source_image_base64: await chunkSourceBase64(),
       target_video_base64: await blobToBase64(inRec.blob),
       enhance: chunkSession.enhance,
       many_faces: chunkSession.manyFaces,
       // 応答サイズ上限対策: セグメント結果も約5.5MB以下に収める
       max_output_bitrate_kbps: Math.max(400, Math.min(3000,
         Math.floor((5.5 * 1024 * 1024 * 8) / Math.max(1, seg.end - seg.start) / 1000) - 128))
-    };
+    }, await chunkSourceFields());
+    const payloadBytes = Math.ceil(JSON.stringify(input).length);
+    if (payloadBytes > MAX_PAYLOAD_BYTES)
+      throw new Error("送信サイズ約" + fmtBytes(payloadBytes) +
+        "が上限（約10MB）を超えています。顔写真の枚数を減らすか、分割を短く／ビットレートを下げてください。");
     seg.state = "queued"; seg.submitTime = Date.now(); seg.progressStart = null; seg.jobId = null;
     renderChunkList(); await persistChunkSession();
     const r = await fetchJson(jobUrl("/run", chunkSession.endpoint), {
@@ -1784,6 +1883,7 @@ async function startChunkSession(){
     autoCancelMinutes: autoCancelMinutes(),
     balanceBefore: await fetchBalance(),
     duration: targetData.duration,
+    sourceCount: sourceList.length,
     segments: segments
   };
   submitting = false;
@@ -1793,12 +1893,14 @@ async function startChunkSession(){
   chunkMemory.clear();
   const targetBlob = targetData.file.slice(0, targetData.file.size, targetData.file.type || "video/mp4");
   chunkMemory.set("target", { id: "target", blob: targetBlob });
-  chunkMemory.set("source", { id: "source", blob: sourceData.blob });
+  sourceList.forEach((s, i) =>
+    chunkMemory.set("source-" + i, { id: "source-" + i, blob: s.blob }));
   let persisted = true;
   try{
     await chunkClearAll();
     if (!await chunkStoreBlob("target", targetBlob)) persisted = false;
-    if (!await chunkStoreBlob("source", sourceData.blob)) persisted = false;
+    for (let i = 0; i < sourceList.length; i++)
+      if (!await chunkStoreBlob("source-" + i, sourceList[i].blob)) persisted = false;
     await persistChunkSession();
     // 保存できたか読み戻して確認する
     const check = await chunkGet("target").catch(() => null);

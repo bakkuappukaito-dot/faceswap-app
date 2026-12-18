@@ -80,7 +80,8 @@ gh api --method POST "repos/{owner}/faceswap-app/pages" -f "source[branch]=main"
 ```json
 {
   "mode": "faceswap",
-  "source_image_base64": "<顔写真JPEGのbase64>",
+  "source_image_base64": "<顔写真1枚のとき: JPEGのbase64>",
+  "source_images_base64": ["<顔写真2〜10枚のとき: 各長辺1024px JPEGのbase64配列。ワーカー側で特徴を平均>"],
   "target_video_base64": "<対象動画のbase64>",
   "enhance": true,
   "many_faces": false
